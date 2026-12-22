@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"time"
 
 	"cncdeck/carvera"
 	"cncdeck/workspace"
@@ -147,7 +148,9 @@ func (s Server) machiningRoutes(mux *http.ServeMux) {
 				return
 			}
 			if action == "probe" {
-				v, e := s.Machine.MeasureStock(r.Context(), q.ID, q.Confirmed)
+				probeCtx, probeCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Minute)
+				defer probeCancel()
+				v, e := s.Machine.MeasureStock(probeCtx, q.ID, q.Confirmed)
 				respond(w, v, e)
 			} else {
 				v, e := s.Machine.ApplyStockOrigin(r.Context(), q.ID, q.Confirmed)

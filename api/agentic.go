@@ -259,8 +259,23 @@ func (s Server) agenticRoutes(mux *http.ServeMux) {
 			respond(w, nil, err)
 			return
 		}
-		v, err := s.Machine.RunGeneralProbe(r.Context(), q.ReviewID, q.Confirmed)
+		probeCtx, probeCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 12*time.Minute)
+		defer probeCancel()
+		v, err := s.Machine.RunGeneralProbe(probeCtx, q.ReviewID, q.Confirmed)
 		accepted(w, v, err)
+	})
+	mux.HandleFunc("GET /machining/job-policy", func(w http.ResponseWriter, r *http.Request) {
+		v, err := s.Machine.JobPolicy()
+		respond(w, v, err)
+	})
+	mux.HandleFunc("PUT /machining/job-policy", func(w http.ResponseWriter, r *http.Request) {
+		var q carvera.JobPolicy
+		if err := decode(w, r, &q); err != nil {
+			respond(w, nil, err)
+			return
+		}
+		v, err := s.Machine.SetJobPolicy(q)
+		respond(w, v, err)
 	})
 
 	// Live Overrides & Safe MDI

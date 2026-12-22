@@ -12,6 +12,8 @@ import (
 	"sort"
 	"time"
 
+	"cncdeck/workspace"
+
 	_ "modernc.org/sqlite"
 )
 
@@ -50,6 +52,8 @@ type Record struct {
 	VerifyProgress     *JobVerifyProgress   `json:"verify_progress,omitempty"`
 	RestartSourceJobID string               `json:"restart_source_job_id,omitempty"`
 	RestartTargetLine  int                  `json:"restart_target_line,omitempty"`
+	TargetModelID      string               `json:"target_model_id,omitempty"`
+	TargetPose         *workspace.Pose      `json:"target_pose,omitempty"`
 	SHA256             string               `json:"sha256,omitempty"`
 	Error            string               `json:"error,omitempty"`
 	Result           json.RawMessage      `json:"result,omitempty"`

@@ -143,18 +143,35 @@ function formatDurationMs(ms) {
   return `${mins}m ${rem}s`;
 }
 
-export function updateAgentActivityPill(actions) {
+export function updateAgentActivityPill(actions, dismissedId = '') {
+  const wrap = document.getElementById('agent-activity-wrap');
   const btn = document.getElementById('agent-activity-btn');
+  const dismissBtn = document.getElementById('agent-activity-dismiss-btn');
   const label = document.getElementById('agent-activity-label');
   if (!btn || !label) return;
   const list = Array.isArray(actions) ? actions : [];
   if (!list.length) {
+    if (wrap) wrap.hidden = true;
     btn.hidden = true;
+    if (dismissBtn) dismissBtn.hidden = true;
     btn.classList.remove('is-running', 'is-waiting', 'is-error');
     return;
   }
   const active = list.find(a => a.status === 'running') || list.find(a => a.status === 'waiting_human') || list[0];
+  if (active.status !== 'running' && dismissedId && active.id === dismissedId) {
+    if (wrap) wrap.hidden = true;
+    btn.hidden = true;
+    if (dismissBtn) dismissBtn.hidden = true;
+    btn.classList.remove('is-running', 'is-waiting', 'is-error');
+    return;
+  }
+  if (wrap) wrap.hidden = false;
   btn.hidden = false;
+  btn.dataset.activityId = active.id || '';
+  if (dismissBtn) {
+    dismissBtn.hidden = active.status === 'running';
+    dismissBtn.dataset.activityId = active.id || '';
+  }
   btn.classList.toggle('is-running', active.status === 'running');
   btn.classList.toggle('is-waiting', active.status === 'waiting_human');
   btn.classList.toggle('is-error', active.status === 'error');

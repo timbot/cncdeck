@@ -2528,3 +2528,43 @@ details.machine-chatter { margin-top: 0; }
   margin: 0 0 10px;
   font-size: 13px;
 }
+
+/* Dismissible top notice/error banners & topbar agent activity dismiss control */
+.notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.notice-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.notice-dismiss {
+  flex: 0 0 auto;
+  min-height: 26px;
+  min-width: 26px;
+  padding: 2px 7px;
+  font-size: 16px;
+  line-height: 1;
+  border-radius: 5px;
+  color: inherit;
+  border-color: currentColor;
+  opacity: 0.78;
+}
+.notice-dismiss:hover:not(:disabled) {
+  opacity: 1;
+}
+.topbar-agent-activity-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.topbar-activity-dismiss {
+  min-height: 36px;
+  min-width: 28px;
+  padding: 4px 8px;
+  font-size: 16px;
+  line-height: 1;
+  border-radius: 7px;
+}

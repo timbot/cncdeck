@@ -429,6 +429,10 @@ func (c *Controller) MeasureStock(ctx context.Context, id string, confirmed bool
 	}
 	run, cancel := context.WithTimeout(ctx, 12*time.Minute)
 	defer cancel()
+	if c.ctx != nil {
+		stopCancel := context.AfterFunc(c.ctx, cancel)
+		defer stopCancel()
+	}
 	err = c.session.transaction(run, func(t *transaction) error {
 		c.trackHalt(t)
 		t.pollWhileWaiting = func() error { return c.dispatch(t.ctx, t, queryStatus, "") }

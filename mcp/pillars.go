@@ -2,10 +2,12 @@ package mcp
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"strings"
 	"time"
 
@@ -501,7 +503,7 @@ func (s *Server) registerPillarTools() {
 				}
 				text = strings.Join(lines[startIdx:endIdx], "\n")
 			}
-			return toolJSON(map[string]any{
+			out := map[string]any{
 				"program_id":  job.ID,
 				"name":        job.Name,
 				"state":       job.State,
@@ -510,26 +512,44 @@ func (s *Server) registerPillarTools() {
 				"total_lines": totalLines,
 				"truncated":   truncated,
 				"program":     text,
-			})
+			}
+			if job.TargetModelID != "" {
+				out["target_model_id"] = job.TargetModelID
+			}
+			if job.TargetPose != nil {
+				out["target_pose"] = job.TargetPose
+			}
+			return toolJSON(out)
 		},
 	)
 
 	s.addTool(
 		"save_program",
-		"Store a new or revised G-code program directly into CNCdeck's SQLite program library (zero mill SD I/O; works offline and while cutting).",
+		"Store a new or revised G-code program directly into CNCdeck's SQLite program library (zero mill SD I/O; works offline and while cutting). Optionally binds a CAD reference target_model_id and target_pose for #prepare CutSim CAD diffing.",
 		objSchema(map[string]any{
 			"name":            map[string]any{"type": "string", "description": "Filename (e.g. part1_op1_tuned.nc)."},
 			"program":         map[string]any{"type": "string", "description": "G-code program text."},
 			"idempotency_key": map[string]any{"type": "string", "description": "Optional idempotency key."},
+			"target_model_id": map[string]any{"type": "string", "description": "Optional workspace CAD model ID to bind to this program for CutSim CAD target diffing."},
+			"target_pose": map[string]any{
+				"type":        "object",
+				"description": "Optional CAD target alignment pose (position [x,y,z] mm and yaw_degrees).",
+				"properties": map[string]any{
+					"position":    map[string]any{"type": "array", "items": map[string]any{"type": "number"}, "minItems": 3, "maxItems": 3},
+					"yaw_degrees": map[string]any{"type": "number"},
+				},
+			},
 		}, "name", "program"),
 		func(ctx context.Context, raw json.RawMessage) toolCallResult {
 			if ok, res := s.gateAction(carvera.ActionPlan, "", "", "", nil, nil); !ok {
 				return res
 			}
 			var args struct {
-				Name           string `json:"name"`
-				Program        string `json:"program"`
-				IdempotencyKey string `json:"idempotency_key"`
+				Name           string          `json:"name"`
+				Program        string          `json:"program"`
+				IdempotencyKey string          `json:"idempotency_key"`
+				TargetModelID  string          `json:"target_model_id"`
+				TargetPose     *workspace.Pose `json:"target_pose"`
 			}
 			if err := decodeArgs(raw, &args); err != nil {
 				return toolErrMsg(err.Error())
@@ -538,7 +558,14 @@ func (s *Server) registerPillarTools() {
 			if key == "" {
 				key = fmt.Sprintf("mcp-save-%d", time.Now().UnixNano())
 			}
-			op, err := s.ctrl.Prepare(ctx, args.Name, []byte(args.Program), key)
+			var opts []carvera.PrepareOptions
+			if strings.TrimSpace(args.TargetModelID) != "" || args.TargetPose != nil {
+				opts = append(opts, carvera.PrepareOptions{
+					TargetModelID: strings.TrimSpace(args.TargetModelID),
+					TargetPose:    args.TargetPose,
+				})
+			}
+			op, err := s.ctrl.Prepare(ctx, args.Name, []byte(args.Program), key, opts...)
 			if err != nil {
 				return toolErrMsg(err.Error())
 			}
@@ -548,6 +575,114 @@ func (s *Server) registerPillarTools() {
 				"operation":  op,
 				"job":        job,
 			})
+		},
+	)
+
+	s.addTool(
+		"list_workspace_models",
+		"List CAD reference models (STL/STEP) cached in CNCdeck's workspace model store, including their model IDs and whether a triangulated mesh is available for CutSim CAD diffing.",
+		nil,
+		func(_ context.Context, _ json.RawMessage) toolCallResult {
+			if ok, res := s.gateAction(carvera.ActionRead, "", "", "", nil, nil); !ok {
+				return res
+			}
+			models, err := s.ctrl.WorkspaceModels().List()
+			if err != nil {
+				return toolErrMsg(err.Error())
+			}
+			return toolJSON(models)
+		},
+	)
+
+	s.addTool(
+		"import_workspace_model",
+		"Import a CAD target model (STL or STEP) into CNCdeck's workspace model store from either a local file_path on the CNCdeck host or base64-encoded content_base64. Returns the model ID for binding to jobs via save_program, prepare_job, or bind_job_target_model.",
+		objSchema(map[string]any{
+			"name":           map[string]any{"type": "string", "description": "Model filename including extension (.stl, .step, or .stp), e.g. rpi4_bottom.stl."},
+			"file_path":      map[string]any{"type": "string", "description": "Absolute path to an STL/STEP file readable on the CNCdeck host (mutually exclusive with content_base64)."},
+			"content_base64": map[string]any{"type": "string", "description": "Base64-encoded STL/STEP file bytes (mutually exclusive with file_path)."},
+		}, "name"),
+		func(_ context.Context, raw json.RawMessage) toolCallResult {
+			if ok, res := s.gateAction(carvera.ActionPlan, "", "", "", nil, nil); !ok {
+				return res
+			}
+			var args struct {
+				Name          string `json:"name"`
+				FilePath      string `json:"file_path"`
+				ContentBase64 string `json:"content_base64"`
+			}
+			if err := decodeArgs(raw, &args); err != nil {
+				return toolErrMsg(err.Error())
+			}
+			name := strings.TrimSpace(args.Name)
+			filePath := strings.TrimSpace(args.FilePath)
+			b64 := strings.TrimSpace(args.ContentBase64)
+			if name == "" {
+				return toolErrMsg("name is required")
+			}
+			if (filePath == "") == (b64 == "") {
+				return toolErrMsg("provide exactly one of file_path or content_base64")
+			}
+			var data []byte
+			var err error
+			if filePath != "" {
+				info, statErr := os.Stat(filePath)
+				if statErr != nil {
+					return toolErrMsg(statErr.Error())
+				}
+				if info.Size() <= 0 || info.Size() > workspace.MaxModelBytes {
+					return toolErrMsg("models must contain 1 byte to 32 MiB of data")
+				}
+				data, err = os.ReadFile(filePath)
+				if err != nil {
+					return toolErrMsg(err.Error())
+				}
+			} else {
+				data, err = base64.StdEncoding.DecodeString(b64)
+				if err != nil {
+					return toolErrMsg("invalid content_base64: " + err.Error())
+				}
+			}
+			model, err := s.ctrl.WorkspaceModels().Import(name, data, "", "")
+			if err != nil {
+				return toolErrMsg(err.Error())
+			}
+			return toolJSON(model)
+		},
+	)
+
+	s.addTool(
+		"bind_job_target_model",
+		"Bind (or clear, with empty target_model_id) a workspace CAD target model ID and optional alignment pose on an existing stored job so #prepare automatically selects it.",
+		objSchema(map[string]any{
+			"job_id":          map[string]any{"type": "string", "description": "Stored job / program ID."},
+			"target_model_id": map[string]any{"type": "string", "description": "Workspace model ID to bind (empty string clears the binding)."},
+			"target_pose": map[string]any{
+				"type":        "object",
+				"description": "Optional CAD target alignment pose (position [x,y,z] mm and yaw_degrees).",
+				"properties": map[string]any{
+					"position":    map[string]any{"type": "array", "items": map[string]any{"type": "number"}, "minItems": 3, "maxItems": 3},
+					"yaw_degrees": map[string]any{"type": "number"},
+				},
+			},
+		}, "job_id"),
+		func(_ context.Context, raw json.RawMessage) toolCallResult {
+			if ok, res := s.gateAction(carvera.ActionPlan, "", "", "", nil, nil); !ok {
+				return res
+			}
+			var args struct {
+				JobID         string          `json:"job_id"`
+				TargetModelID string          `json:"target_model_id"`
+				TargetPose    *workspace.Pose `json:"target_pose"`
+			}
+			if err := decodeArgs(raw, &args); err != nil {
+				return toolErrMsg(err.Error())
+			}
+			job, err := s.ctrl.BindJobTargetModel(args.JobID, args.TargetModelID, args.TargetPose)
+			if err != nil {
+				return toolErrMsg(err.Error())
+			}
+			return toolJSON(job)
 		},
 	)
 
@@ -1118,6 +1253,51 @@ func (s *Server) registerPillarTools() {
 	// -------------------------------------------------------------------------
 	// Act / Configure Tools (Autonomy Policy + Automatic Proposal Creation)
 	// -------------------------------------------------------------------------
+
+	s.addTool(
+		"get_job_policy",
+		"Read CNCdeck's post-job lifecycle automation policy (including home_after_job).",
+		nil,
+		func(_ context.Context, _ json.RawMessage) toolCallResult {
+			if ok, res := s.gateAction(carvera.ActionRead, "", "", "", nil, nil); !ok {
+				return res
+			}
+			v, err := s.ctrl.JobPolicy()
+			if err != nil {
+				return toolErrMsg(err.Error())
+			}
+			return toolJSON(v)
+		},
+	)
+
+	s.addTool(
+		"set_job_policy",
+		"Update CNCdeck's post-job lifecycle automation policy (e.g. automatically homing the gantry with $H after clean job completion).",
+		objSchema(map[string]any{
+			"home_after_job": map[string]any{"type": "boolean", "description": "When true, automatically home the machine ($H) after a job completes cleanly."},
+		}, "home_after_job"),
+		func(_ context.Context, raw json.RawMessage) toolCallResult {
+			var policy carvera.JobPolicy
+			if err := decodeArgs(raw, &policy); err != nil {
+				return toolErrMsg(err.Error())
+			}
+			if ok, res := s.gateAction(
+				carvera.ActionOverride,
+				"set_job_policy",
+				"Update post-job lifecycle policy",
+				fmt.Sprintf("Set home_after_job=%v", policy.HomeAfterJob),
+				policy,
+				nil,
+			); !ok {
+				return res
+			}
+			v, err := s.ctrl.SetJobPolicy(policy)
+			if err != nil {
+				return toolErrMsg(err.Error())
+			}
+			return toolJSON(v)
+		},
+	)
 
 	s.addTool(
 		"set_vacuum_policy",

@@ -15,6 +15,7 @@ import (
 
 	"cncdeck/carvera"
 	"cncdeck/firmware"
+	"cncdeck/workspace"
 )
 
 type Server struct {
@@ -160,7 +161,8 @@ func (s Server) Handler() http.Handler {
 		var opts []carvera.PrepareOptions
 		srcID := strings.TrimSpace(r.URL.Query().Get("restart_source_job_id"))
 		targetLineStr := strings.TrimSpace(r.URL.Query().Get("restart_target_line"))
-		if srcID != "" || targetLineStr != "" {
+		targetModelID := strings.TrimSpace(r.URL.Query().Get("target_model_id"))
+		if srcID != "" || targetLineStr != "" || targetModelID != "" {
 			var targetLine int
 			if targetLineStr != "" {
 				n, convErr := strconv.Atoi(targetLineStr)
@@ -173,10 +175,23 @@ func (s Server) Handler() http.Handler {
 			opts = append(opts, carvera.PrepareOptions{
 				RestartSourceJobID: srcID,
 				RestartTargetLine:  targetLine,
+				TargetModelID:      targetModelID,
 			})
 		}
 		v, e := s.Machine.Prepare(r.Context(), r.URL.Query().Get("name"), data, r.Header.Get("Idempotency-Key"), opts...)
 		accepted(w, v, e)
+	})
+	mux.HandleFunc("PUT /jobs/{id}/target-model", func(w http.ResponseWriter, r *http.Request) {
+		var q struct {
+			TargetModelID string          `json:"target_model_id"`
+			TargetPose    *workspace.Pose `json:"target_pose"`
+		}
+		if e := decode(w, r, &q); e != nil {
+			respond(w, nil, e)
+			return
+		}
+		v, e := s.Machine.BindJobTargetModel(r.PathValue("id"), q.TargetModelID, q.TargetPose)
+		respond(w, v, e)
 	})
 	mux.HandleFunc("GET /jobs/{id}", func(w http.ResponseWriter, r *http.Request) {
 		v, e := s.Machine.Record(r.PathValue("id"))

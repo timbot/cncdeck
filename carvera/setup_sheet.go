@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"cncdeck/workspace"
 )
 
 const setupSheetRecordKind = "setup-sheet"
@@ -36,10 +38,12 @@ type SetupOperation struct {
 	StockSize     [3]float64 `json:"stock_size_mm"`
 	RequiredTools []int      `json:"required_tools,omitempty"`
 	ProbeNotes    string     `json:"probe_notes,omitempty"`
-	JobID         string     `json:"job_id,omitempty"`
-	ProgramName   string     `json:"program_name,omitempty"`
-	ProgramSHA256 string     `json:"program_sha256,omitempty"`
-	Status        string     `json:"status"`
+	JobID         string          `json:"job_id,omitempty"`
+	ProgramName   string          `json:"program_name,omitempty"`
+	ProgramSHA256 string          `json:"program_sha256,omitempty"`
+	TargetModelID string          `json:"target_model_id,omitempty"`
+	TargetPose    *workspace.Pose `json:"target_pose,omitempty"`
+	Status        string          `json:"status"`
 	Notes         string     `json:"notes,omitempty"`
 	CompletedAt   *time.Time `json:"completed_at,omitempty"`
 }
@@ -83,6 +87,7 @@ func cloneSetupSheet(sheet SetupSheet) SetupSheet {
 			ts := *op.CompletedAt
 			opCopy.CompletedAt = &ts
 		}
+		opCopy.TargetPose = cloneWorkspacePose(op.TargetPose)
 		ops[i] = opCopy
 	}
 	sheet.Operations = ops
@@ -163,6 +168,10 @@ func validateAndNormalizeSetupSheet(sheet *SetupSheet, now time.Time) error {
 		}
 		if utf8.RuneCountInString(op.Notes) > 1000 {
 			return fmt.Errorf("operation %q notes must be at most 1000 characters", op.Name)
+		}
+		op.TargetModelID = strings.TrimSpace(op.TargetModelID)
+		if utf8.RuneCountInString(op.TargetModelID) > 128 {
+			return fmt.Errorf("operation %q target_model_id must be at most 128 characters", op.Name)
 		}
 		if op.Status == SetupOpCompleted && op.CompletedAt == nil {
 			ts := now

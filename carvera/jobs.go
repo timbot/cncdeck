@@ -153,8 +153,18 @@ func outcome(err error) string {
 	return "failed"
 }
 type PrepareOptions struct {
-	RestartSourceJobID string `json:"restart_source_job_id,omitempty"`
-	RestartTargetLine  int    `json:"restart_target_line,omitempty"`
+	RestartSourceJobID string          `json:"restart_source_job_id,omitempty"`
+	RestartTargetLine  int             `json:"restart_target_line,omitempty"`
+	TargetModelID      string          `json:"target_model_id,omitempty"`
+	TargetPose         *workspace.Pose `json:"target_pose,omitempty"`
+}
+
+func cloneWorkspacePose(p *workspace.Pose) *workspace.Pose {
+	if p == nil {
+		return nil
+	}
+	cp := *p
+	return &cp
 }
 
 func (c *Controller) Prepare(ctx context.Context, name string, data []byte, key string, opts ...PrepareOptions) (Record, error) {
@@ -162,8 +172,14 @@ func (c *Controller) Prepare(ctx context.Context, name string, data []byte, key 
 	if len(opts) > 0 {
 		opt = opts[0]
 		opt.RestartSourceJobID = strings.TrimSpace(opt.RestartSourceJobID)
+		opt.TargetModelID = strings.TrimSpace(opt.TargetModelID)
 		if opt.RestartTargetLine < 0 {
 			opt.RestartTargetLine = 0
+		}
+	}
+	if opt.TargetModelID != "" {
+		if _, err := c.WorkspaceModels().Get(opt.TargetModelID); err != nil {
+			return Record{}, fmt.Errorf("target model %q: %w", opt.TargetModelID, err)
 		}
 	}
 	if err := c.authorize(uploadFile); err != nil {
@@ -214,6 +230,9 @@ func (c *Controller) Prepare(ctx context.Context, name string, data []byte, key 
 	if opt.RestartSourceJobID != "" || opt.RestartTargetLine > 0 {
 		fp = fmt.Sprintf("%s:%s:%s:%d", name, sumHex, opt.RestartSourceJobID, opt.RestartTargetLine)
 	}
+	if opt.TargetModelID != "" {
+		fp = fmt.Sprintf("%s:model=%s", fp, opt.TargetModelID)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if r, ok, err := c.store.request("prepare", key, fp); ok || err != nil {
@@ -237,6 +256,8 @@ func (c *Controller) Prepare(ctx context.Context, name string, data []byte, key 
 		ToolSchedule:       toolSchedule,
 		RestartSourceJobID: opt.RestartSourceJobID,
 		RestartTargetLine:  opt.RestartTargetLine,
+		TargetModelID:      opt.TargetModelID,
+		TargetPose:         cloneWorkspacePose(opt.TargetPose),
 		SHA256:             sumHex,
 		Result:             resultJSON,
 		RequestedAction:    "prepare",
@@ -249,6 +270,8 @@ func (c *Controller) Prepare(ctx context.Context, name string, data []byte, key 
 		JobID:           job.ID,
 		File:            remotePath,
 		Name:            name,
+		TargetModelID:   opt.TargetModelID,
+		TargetPose:      cloneWorkspacePose(opt.TargetPose),
 		SHA256:          sumHex,
 		Result:          resultJSON,
 		RequestedAction: "prepare",
@@ -264,6 +287,43 @@ func (c *Controller) Prepare(ctx context.Context, name string, data []byte, key 
 		return Record{}, err
 	}
 	return op, nil
+}
+
+// BindJobTargetModel associates (or clears, when targetModelID is empty) a CAD
+// reference model and optional alignment pose with a stored job record.
+func (c *Controller) BindJobTargetModel(jobID, targetModelID string, targetPose *workspace.Pose) (Record, error) {
+	jobID = strings.TrimSpace(jobID)
+	targetModelID = strings.TrimSpace(targetModelID)
+	if jobID == "" {
+		return Record{}, ErrJobNotFound
+	}
+	if targetModelID != "" {
+		if _, err := c.WorkspaceModels().Get(targetModelID); err != nil {
+			return Record{}, fmt.Errorf("target model %q: %w", targetModelID, err)
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	job, err := c.store.get(jobID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return Record{}, ErrJobNotFound
+		}
+		return Record{}, err
+	}
+	if job.Kind != "job" {
+		return Record{}, ErrJobNotFound
+	}
+	job.TargetModelID = targetModelID
+	if targetModelID == "" {
+		job.TargetPose = nil
+	} else {
+		job.TargetPose = cloneWorkspacePose(targetPose)
+	}
+	if err := c.persist(&job); err != nil {
+		return Record{}, err
+	}
+	return job, nil
 }
 
 // JobProgram returns the canonical G-code bytes for jobID from CNCdeck's SQLite
@@ -532,6 +592,7 @@ func (c *Controller) runJob(job, op Record, planned *JobReview, release func()) 
 	toolWaitTarget := 0
 	pendingToolTLOCheck := 0
 	disconnected := false
+	completedCleanly := false
 	toolCutSeconds := map[int]float64{}
 	var lastCutAt time.Time
 	var postToolWaitUntil time.Time
@@ -543,9 +604,7 @@ func (c *Controller) runJob(job, op Record, planned *JobReview, release func()) 
 	c.BeginFlightRecordingWithContext(job.ID, job.Name, job.SHA256, runMaterial, toolsSnap)
 	defer func() {
 		_, _ = c.FinishFlightRecording(job.ID)
-		if vacuumStarted && !disconnected {
-			c.VacuumOnJobEnd(c.ctx)
-		}
+		c.runPostJobFinalize(job.ID, completedCleanly, vacuumStarted, disconnected)
 	}()
 	for {
 		select {
@@ -567,7 +626,9 @@ func (c *Controller) runJob(job, op Record, planned *JobReview, release func()) 
 			if seenRunning && c.cfg.Timeout >= 2*time.Second {
 				if nextGen, ok := c.waitForActiveJobReconnect(c.ctx, inToolProbeWindow); ok {
 					generation = nextGen
-					_ = c.transition(job.ID, current.State, "reconnected to active machine job", nil)
+					if latest, lerr := c.Record(job.ID); lerr == nil && !terminal(latest.State) {
+						_ = c.transition(job.ID, latest.State, "reconnected to active machine job", nil)
+					}
 					continue
 				}
 			}
@@ -580,7 +641,9 @@ func (c *Controller) runJob(job, op Record, planned *JobReview, release func()) 
 			if seenRunning && c.cfg.Timeout >= 2*time.Second && errors.Is(err, ErrDisconnected) {
 				if nextGen, ok := c.waitForActiveJobReconnect(c.ctx, inToolProbeWindow); ok {
 					generation = nextGen
-					_ = c.transition(job.ID, current.State, "reconnected to active machine job", nil)
+					if latest, lerr := c.Record(job.ID); lerr == nil && !terminal(latest.State) {
+						_ = c.transition(job.ID, latest.State, "reconnected to active machine job", nil)
+					}
 					continue
 				}
 			}
@@ -594,7 +657,9 @@ func (c *Controller) runJob(job, op Record, planned *JobReview, release func()) 
 			if seenRunning && c.cfg.Timeout >= 2*time.Second {
 				if nextGen, ok := c.waitForActiveJobReconnect(c.ctx, inToolProbeWindow); ok {
 					generation = nextGen
-					_ = c.transition(job.ID, current.State, "reconnected to active machine job", nil)
+					if latest, lerr := c.Record(job.ID); lerr == nil && !terminal(latest.State) {
+						_ = c.transition(job.ID, latest.State, "reconnected to active machine job", nil)
+					}
 					continue
 				}
 			}
@@ -690,7 +755,7 @@ func (c *Controller) runJob(job, op Record, planned *JobReview, release func()) 
 			if inToolProbeWindow && len(status.Report.Progress) >= 4 && status.Report.Progress[3] == 1 {
 				continue
 			}
-			if seenRunning && current.State != "cancel_requested" {
+			if seenRunning {
 				resumeVacuumPending = false
 				finished, err := c.confirmJobEnd(generation)
 				if err != nil {
@@ -702,6 +767,12 @@ func (c *Controller) runJob(job, op Record, planned *JobReview, release func()) 
 							_ = c.RecordToolUsage(toolNum, secs)
 						}
 					}
+					if current.State == "cancel_requested" {
+						release()
+						_ = c.transition(job.ID, "canceled", "player stopped and machine is Idle after cancel", nil)
+						return c.transition(op.ID, "canceled", "job canceled", nil)
+					}
+					completedCleanly = true
 					release()
 					_ = c.transition(job.ID, "completed", "player finished and machine is Idle", nil)
 					return c.transition(op.ID, "completed", "job completed", nil)

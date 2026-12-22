@@ -40,7 +40,10 @@
       </div>
       <div class="top-actions">
         <button id="topbar-approvals-btn" type="button" class="secondary topbar-approval-btn" data-action="open-approval-drawer" hidden>Approvals (<span id="topbar-approvals-count">0</span>)</button>
-        <button id="agent-activity-btn" type="button" class="secondary topbar-agent-activity" data-action="open-agent-activity" hidden><span class="agent-act-dot" aria-hidden="true"></span><span id="agent-activity-label">Agent activity</span></button>
+        <span id="agent-activity-wrap" class="topbar-agent-activity-wrap" hidden>
+          <button id="agent-activity-btn" type="button" class="secondary topbar-agent-activity" data-action="open-agent-activity"><span class="agent-act-dot" aria-hidden="true"></span><span id="agent-activity-label">Agent activity</span></button>
+          <button id="agent-activity-dismiss-btn" type="button" class="quiet topbar-activity-dismiss" data-action="dismiss-agent-activity" aria-label="Dismiss agent alert" title="Dismiss agent alert" hidden>×</button>
+        </span>
         <button id="agent-follow-btn" type="button" class="secondary topbar-follow-btn" data-action="toggle-agent-follow" aria-pressed="false" title="Automatically follow physical agent actions across tabs (pauses if you navigate away)">Follow</button>
         <button id="camera-pip-btn" type="button" class="secondary topbar-pip-btn" data-action="toggle-camera-pip" aria-pressed="false" aria-controls="camera-pip" title="Show live shop camera picture-in-picture overlay across all tabs" hidden><span class="pip-live-dot" aria-hidden="true"></span><span id="camera-pip-btn-label">Live cam</span></button>
         <a id="autonomy-pill" class="badge neutral autonomy-pill" href="#agent" hidden></a>
@@ -49,8 +52,8 @@
       </div>
     </header>
     <section id="global-run-bar" class="global-run-bar" hidden aria-live="polite" aria-label="Active job status"></section>
-    <div id="error" role="alert" class="notice error" hidden></div>
-    <div id="notice" role="status" class="notice" hidden></div>
+    <div id="error" role="alert" class="notice error" hidden><span id="error-text" class="notice-text"></span><button type="button" class="quiet notice-dismiss" data-action="dismiss-error" aria-label="Dismiss error" title="Dismiss error">×</button></div>
+    <div id="notice" role="status" class="notice" hidden><span id="notice-text" class="notice-text"></span><button type="button" class="quiet notice-dismiss" data-action="dismiss-notice" aria-label="Dismiss notice" title="Dismiss notice">×</button></div>
     <section id="login" class="panel login" hidden><div class="eyebrow">CONNECT TO YOUR DAEMON</div><h2>API token required</h2><p>Enter the token configured on this CNCdeck daemon. It stays in memory until you close or reload this page.</p><form id="login-form"><label for="token">API token</label><input id="token" type="password" autocomplete="off" required><button type="submit">Connect</button></form></section>
     <div id="content" aria-live="polite"><div class="panel empty">Loading machine status…</div></div>
     <footer><span id="observed">No observation yet</span><span>CNCdeck · <span id="footer-mode">stationary workflows</span></span></footer>

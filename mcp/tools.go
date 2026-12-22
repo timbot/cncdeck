@@ -966,9 +966,17 @@ func (s *Server) registerTools() {
 						"stock_size_mm":  map[string]any{"type": "array", "items": map[string]any{"type": "number"}, "minItems": 3, "maxItems": 3},
 						"required_tools": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
 						"probe_notes":    map[string]any{"type": "string"},
-						"job_id":         map[string]any{"type": "string"},
-						"program_name":   map[string]any{"type": "string"},
-						"status":         map[string]any{"type": "string", "enum": []string{"pending", "in_progress", "completed", "skipped"}},
+						"job_id":          map[string]any{"type": "string"},
+						"program_name":    map[string]any{"type": "string"},
+						"target_model_id": map[string]any{"type": "string"},
+						"target_pose": map[string]any{
+							"type": "object",
+							"properties": map[string]any{
+								"position":    map[string]any{"type": "array", "items": map[string]any{"type": "number"}, "minItems": 3, "maxItems": 3},
+								"yaw_degrees": map[string]any{"type": "number"},
+							},
+						},
+						"status": map[string]any{"type": "string", "enum": []string{"pending", "in_progress", "completed", "skipped"}},
 						"notes":          map[string]any{"type": "string"},
 					},
 					"required": []string{"name"},
@@ -1025,17 +1033,28 @@ func (s *Server) registerTools() {
 
 	s.addTool(
 		"prepare_job",
-		"Upload and stage a G-code program on the controller as a prepared job without starting playback.",
+		"Upload and stage a G-code program on the controller as a prepared job without starting playback. Optionally binds a workspace CAD target_model_id and target_pose.",
 		objSchema(map[string]any{
 			"name":            map[string]any{"type": "string", "description": "Program filename (e.g. part.nc)."},
 			"program":         map[string]any{"type": "string", "description": "G-code program text."},
 			"idempotency_key": map[string]any{"type": "string", "description": "Optional idempotency key (auto-generated if omitted)."},
+			"target_model_id": map[string]any{"type": "string", "description": "Optional workspace CAD model ID to bind to this job for CutSim CAD target diffing."},
+			"target_pose": map[string]any{
+				"type":        "object",
+				"description": "Optional CAD target alignment pose (position [x,y,z] mm and yaw_degrees).",
+				"properties": map[string]any{
+					"position":    map[string]any{"type": "array", "items": map[string]any{"type": "number"}, "minItems": 3, "maxItems": 3},
+					"yaw_degrees": map[string]any{"type": "number"},
+				},
+			},
 		}, "name", "program"),
 		func(ctx context.Context, raw json.RawMessage) toolCallResult {
 			var args struct {
-				Name           string `json:"name"`
-				Program        string `json:"program"`
-				IdempotencyKey string `json:"idempotency_key"`
+				Name           string          `json:"name"`
+				Program        string          `json:"program"`
+				IdempotencyKey string          `json:"idempotency_key"`
+				TargetModelID  string          `json:"target_model_id"`
+				TargetPose     *workspace.Pose `json:"target_pose"`
 			}
 			if err := decodeArgs(raw, &args); err != nil {
 				return toolErrMsg(err.Error())
@@ -1057,7 +1076,14 @@ func (s *Server) registerTools() {
 			if key == "" {
 				key = randomIdempotencyKey("mcp-prepare")
 			}
-			v, err := s.ctrl.Prepare(ctx, args.Name, []byte(args.Program), key)
+			var opts []carvera.PrepareOptions
+			if strings.TrimSpace(args.TargetModelID) != "" || args.TargetPose != nil {
+				opts = append(opts, carvera.PrepareOptions{
+					TargetModelID: strings.TrimSpace(args.TargetModelID),
+					TargetPose:    args.TargetPose,
+				})
+			}
+			v, err := s.ctrl.Prepare(ctx, args.Name, []byte(args.Program), key, opts...)
 			if err != nil {
 				return toolErrMsg(err.Error())
 			}

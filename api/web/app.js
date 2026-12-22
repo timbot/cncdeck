@@ -59,13 +59,23 @@ function resolveRoute(rawHash) {
   return { page: 'pendant' };
 }
 const FOLLOW_STORAGE_KEY = 'cncdeck.followAgent';
+const DISMISSED_ACTIVITY_KEY = 'cncdeck.dismissedActivityId';
+function readStoredDismissedActivityId() {
+  try { return localStorage.getItem(DISMISSED_ACTIVITY_KEY) || ''; } catch { return ''; }
+}
+function saveStoredDismissedActivityId(id) {
+  try {
+    if (id) localStorage.setItem(DISMISSED_ACTIVITY_KEY, String(id));
+    else localStorage.removeItem(DISMISSED_ACTIVITY_KEY);
+  } catch {}
+}
 function readStoredFollowPref() {
   try { return localStorage.getItem(FOLLOW_STORAGE_KEY) === '1'; } catch { return false; }
 }
 function saveStoredFollowPref(on) {
   try { localStorage.setItem(FOLLOW_STORAGE_KEY, on ? '1' : '0'); } catch {}
 }
-const state = {page:'pendant',subtabs:{setup:'vise',prepare:'sim',inspect:'sheets',tools:'crib',system:'profile'},routeParams:{wcs:'',simtab:'',job:''},initialLoadDone:false,workspaceSetup:null,status:null,readiness:null,tools:null,toolLibrary:[],toolDraft:null,toolFilter:'all',toolSearch:'',toolImportFile:null,toolImportResult:null,toolImportPreview:null,toolImportOpen:false,toolImportAutoAssign:true,profile:null,configurations:[],files:[],jobs:[],selectedJobId:'',jobFile:null,machining:null,confirmingCutter:false,confirmingCutterAt:0,pendingAction:null,dismissedCutterErrorAt:'',manual:null,postAlarmNeedsHome:false,jogStep:1,firmware:null,firmwareOperations:[],artifact:null,toolCheck:null,input:null,diff:null,program:null,programText:'',programName:'',pendingSimProgram:null,events:[],autonomy:null,approvals:[],agentActivity:[],followAgent:readStoredFollowPref(),followPaused:false,followNavigating:false,setupSheets:[],setupSheetDraft:null,mdiResult:null,overrideSliders:{feed:100,spindle:100},cameraChecked:false,cameraStatus:null,cameraDataURL:'',cameraCapturedAt:'',cameraError:'',cameraLoading:false,cameraAutoRefresh:false,visionCheckpoints:[],checkpointImages:{},visionError:'',vacuum:null,telemetry:null,shadowTwin:null,mediaPolicy:null,recordings:[],selectedRecording:null,selectedMediaSeg:0,pendingMediaSeek:null,replayAudioFilter:'raw',replayAudioNoiseReductionDB:null,timelapseMode:'stepdowns',generatingTimelapseJobId:'',activeTimelapseFile:'',timelapseVersion:0,postRunReport:null,appliedCalibrations:{},savedCalibrationsCount:null,scrollToReplay:false,machineFingerprint:null,simulatorChaos:null,probeCalibration:null,faiReports:[],faiPlans:[],faiPlanDraft:null,faiFeaturesDraft:'[]',faiRunningPlanId:'',busy:false,offline:false,authenticated:false,token:'',source:'community'};
+const state = {page:'pendant',subtabs:{setup:'vise',prepare:'sim',inspect:'sheets',tools:'crib',system:'profile'},routeParams:{wcs:'',simtab:'',job:''},initialLoadDone:false,workspaceSetup:null,status:null,readiness:null,tools:null,toolLibrary:[],toolDraft:null,toolFilter:'all',toolSearch:'',toolImportFile:null,toolImportResult:null,toolImportPreview:null,toolImportOpen:false,toolImportAutoAssign:true,profile:null,configurations:[],files:[],jobs:[],selectedJobId:'',jobFile:null,machining:null,confirmingCutter:false,confirmingCutterAt:0,pendingAction:null,dismissedCutterErrorAt:'',manual:null,postAlarmNeedsHome:false,jogStep:1,firmware:null,firmwareOperations:[],artifact:null,toolCheck:null,input:null,diff:null,program:null,programText:'',programName:'',pendingSimProgram:null,events:[],autonomy:null,approvals:[],agentActivity:[],dismissedActivityId:readStoredDismissedActivityId(),followAgent:readStoredFollowPref(),followPaused:false,followNavigating:false,setupSheets:[],setupSheetDraft:null,mdiResult:null,overrideSliders:{feed:100,spindle:100},cameraChecked:false,cameraStatus:null,cameraDataURL:'',cameraCapturedAt:'',cameraError:'',cameraLoading:false,cameraAutoRefresh:false,visionCheckpoints:[],checkpointImages:{},visionError:'',vacuum:null,telemetry:null,shadowTwin:null,mediaPolicy:null,recordings:[],selectedRecording:null,selectedMediaSeg:0,pendingMediaSeek:null,replayAudioFilter:'raw',replayAudioNoiseReductionDB:null,timelapseMode:'stepdowns',generatingTimelapseJobId:'',activeTimelapseFile:'',timelapseVersion:0,postRunReport:null,appliedCalibrations:{},savedCalibrationsCount:null,scrollToReplay:false,machineFingerprint:null,simulatorChaos:null,probeCalibration:null,faiReports:[],faiPlans:[],faiPlanDraft:null,faiFeaturesDraft:'[]',faiRunningPlanId:'',busy:false,offline:false,authenticated:false,token:'',source:'community'};
 const isPendingAction = (action, id = '') =>
   !!state.pendingAction && state.pendingAction.action === action && (!id || !state.pendingAction.id || String(state.pendingAction.id) === String(id));
 async function withPendingAction(action, id, label, fn) {
@@ -442,7 +452,42 @@ function upsertAgentAction(act) {
     state.agentActivity.unshift(act);
     if (state.agentActivity.length > 50) state.agentActivity.length = 50;
   }
-  updateAgentActivityPill(state.agentActivity);
+  updateAgentActivityPill(state.agentActivity, state.dismissedActivityId);
+}
+function activeFollowTarget() {
+  const acts = Array.isArray(state.agentActivity) ? state.agentActivity : [];
+  const liveAct = acts.find(a =>
+    (a.phase === 'physical' || a.phase === 'handoff')
+    && (a.status === 'running' || a.status === 'waiting_human')
+    && a.target_route
+  );
+  if (liveAct) return { route: liveAct.target_route, summary: liveAct.summary || liveAct.tool || 'agent activity' };
+
+  const activeJob = (state.jobs || []).find(j =>
+    ['starting', 'running', 'paused', 'tool_change_wait', 'cancel_requested'].includes(j.state)
+  );
+  const liveState = state.status?.report?.state || '';
+  if (activeJob || ['Run', 'Tool', 'Pause', 'Hold'].includes(liveState)) {
+    return { route: '#run', summary: activeJob?.name ? `active job ${activeJob.name}` : 'active machining run' };
+  }
+
+  const recentCutoff = Date.now() - 5 * 60 * 1000;
+  const recentAct = acts.find(a =>
+    (a.phase === 'physical' || a.phase === 'handoff')
+    && a.target_route
+    && (!a.started_at || Date.parse(a.started_at) >= recentCutoff)
+  );
+  if (recentAct) return { route: recentAct.target_route, summary: recentAct.summary || recentAct.tool || 'recent agent action' };
+  return null;
+}
+function followActiveRouteNow() {
+  if (!state.followAgent || state.followPaused) return false;
+  const target = activeFollowTarget();
+  if (!target?.route || location.hash === target.route) return false;
+  state.followNavigating = true;
+  state.pendingNotice = `Following: ${target.summary}`;
+  location.hash = target.route;
+  return true;
 }
 function maybeFollowAgentAction(act) {
   if (!act || !state.followAgent || state.followPaused) return;
@@ -484,7 +529,7 @@ async function refreshAgentOverview() {
     }
     if(Array.isArray(activity)) {
       state.agentActivity = activity;
-      updateAgentActivityPill(activity);
+      updateAgentActivityPill(activity, state.dismissedActivityId);
     }
   } catch {
     // Background badge refresh stays quiet when endpoints are unavailable.
@@ -501,7 +546,7 @@ async function readAgentPage() {
   state.agentActivity = Array.isArray(activity) ? activity : [];
   updateApprovalBadge(state.approvals);
   updateAutonomyPill(state.autonomy);
-  updateAgentActivityPill(state.agentActivity);
+  updateAgentActivityPill(state.agentActivity, state.dismissedActivityId);
   updateFollowButton();
 }
 async function readToolLibrary() {
@@ -520,6 +565,9 @@ async function readVacuumAndTelemetry(includeRecordings = false, refreshVacuum =
   ];
   if (refreshVacuum || !state.vacuum || state.vacuum.cooldown_active) {
     tasks.push(api('/vacuum').then(v => { state.vacuum = v; }).catch(() => {}));
+  }
+  if (refreshVacuum || !state.jobPolicy) {
+    tasks.push(api('/machining/job-policy').then(jp => { state.jobPolicy = jp; }).catch(() => {}));
   }
   if (includeRecordings) {
     tasks.push(api('/telemetry/recordings').then(r => { state.recordings = Array.isArray(r) ? r : []; }).catch(() => {}));
@@ -556,15 +604,24 @@ function sentenceCaseError(raw) {
   return sentenceCase(raw);
 }
 let noticeAutoClearTimer = null;
-function showError(error) { $('#error').textContent = sentenceCaseError(error?.message || error); $('#error').hidden=false; }
+function showError(error) {
+  const msg = sentenceCaseError(error?.message || error);
+  const txt = $('#error-text');
+  if (txt) txt.textContent = msg;
+  else $('#error').textContent = msg;
+  $('#error').hidden = false;
+}
 function notify(message, autoClearMs = 0) {
   if (noticeAutoClearTimer) { clearTimeout(noticeAutoClearTimer); noticeAutoClearTimer = null; }
-  $('#notice').textContent = message;
+  const txt = $('#notice-text');
+  if (txt) txt.textContent = message;
+  else $('#notice').textContent = message;
   $('#notice').hidden = false;
   if (autoClearMs > 0) {
     noticeAutoClearTimer = setTimeout(() => {
       noticeAutoClearTimer = null;
-      if ($('#notice')?.textContent === message) $('#notice').hidden = true;
+      const cur = $('#notice-text') ? $('#notice-text').textContent : $('#notice')?.textContent;
+      if (cur === message) $('#notice').hidden = true;
     }, autoClearMs);
   }
 }
@@ -2160,9 +2217,13 @@ document.addEventListener('submit',event=>{
       pause_during_tool_change:data.get('pause_during_tool_change')==='on',
       power_percent:Number(data.get('power_percent')),
     };
-    await api('/vacuum/policy','PUT',payload);
+    const homeAfterJob=data.get('home_after_job')==='on';
+    await Promise.all([
+      api('/vacuum/policy','PUT',payload),
+      api('/machining/job-policy','PUT',{home_after_job:homeAfterJob}).then(jp=>{state.jobPolicy=jp;}),
+    ]);
     await readVacuumAndTelemetry(false, true);
-    notify('EXT vacuum policy saved.');
+    notify('Job completion & EXT vacuum policy saved.');
   });
   if(form.id==='watchdog-policy-form') runAction(async()=>{
     const payload={
@@ -2255,23 +2316,42 @@ document.addEventListener('click',event=>{
   if(action==='toggle-camera-pip'){cameraPiP.toggle();return;}
   if(action==='cycle-camera-pip-size'){cameraPiP.cycleSize();return;}
   if(action==='close-camera-pip'){cameraPiP.setOpen(false);return;}
+  if(action==='dismiss-error'){ $('#error').hidden = true; return; }
+  if(action==='dismiss-notice'){
+    if (noticeAutoClearTimer) { clearTimeout(noticeAutoClearTimer); noticeAutoClearTimer = null; }
+    $('#notice').hidden = true;
+    return;
+  }
+  if(action==='dismiss-agent-activity'){
+    const actId = b.dataset.activityId || $('#agent-activity-btn')?.dataset?.activityId || (state.agentActivity?.[0]?.id || '');
+    if (actId) {
+      state.dismissedActivityId = actId;
+      saveStoredDismissedActivityId(actId);
+      updateAgentActivityPill(state.agentActivity, state.dismissedActivityId);
+    }
+    return;
+  }
   if(action==='toggle-agent-follow'){
     if (!state.followAgent) {
       state.followAgent = true;
       state.followPaused = false;
       saveStoredFollowPref(true);
       updateFollowButton();
-      notify('Follow enabled: tabs will track physical agent actions.', 4000);
+      if (!followActiveRouteNow()) {
+        notify('Follow enabled: tabs will track physical agent actions.', 4000);
+      }
     } else if (state.followPaused) {
       state.followPaused = false;
       updateFollowButton();
-      notify('Resumed following physical agent actions.');
+      if (!followActiveRouteNow()) {
+        notify('Resumed following physical agent actions.', 4000);
+      }
     } else {
       state.followAgent = false;
       state.followPaused = false;
       saveStoredFollowPref(false);
       updateFollowButton();
-      notify('Follow mode turned off.');
+      notify('Follow mode turned off.', 3000);
     }
     return;
   }

@@ -423,7 +423,9 @@ func (s Server) pillarRoutes(mux *http.ServeMux) {
 			respond(w, nil, err)
 			return
 		}
-		v, err := s.Machine.CalibrateProbe(r.Context(), q.Spec, q.Confirmed)
+		probeCtx, probeCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 12*time.Minute)
+		defer probeCancel()
+		v, err := s.Machine.CalibrateProbe(probeCtx, q.Spec, q.Confirmed)
 		respond(w, v, err)
 	})
 	mux.HandleFunc("GET /metrology/stock-angle", func(w http.ResponseWriter, r *http.Request) {
@@ -439,7 +441,9 @@ func (s Server) pillarRoutes(mux *http.ServeMux) {
 			respond(w, nil, err)
 			return
 		}
-		v, err := s.Machine.ProbeStockAngle(r.Context(), q.Spec, q.Confirmed)
+		probeCtx, probeCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 12*time.Minute)
+		defer probeCancel()
+		v, err := s.Machine.ProbeStockAngle(probeCtx, q.Spec, q.Confirmed)
 		respond(w, v, err)
 	})
 	mux.HandleFunc("GET /metrology/fai", func(w http.ResponseWriter, r *http.Request) {
@@ -524,7 +528,9 @@ func (s Server) pillarRoutes(mux *http.ServeMux) {
 			respond(w, nil, err)
 			return
 		}
-		v, err := s.Machine.RunSurfaceMap(r.Context(), q.ReviewID, q.Confirmed)
+		mapCtx, mapCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Minute)
+		defer mapCancel()
+		v, err := s.Machine.RunSurfaceMap(mapCtx, q.ReviewID, q.Confirmed)
 		respond(w, v, err)
 	})
 	mux.HandleFunc("POST /metrology/surface-maps/{id}/warp", func(w http.ResponseWriter, r *http.Request) {

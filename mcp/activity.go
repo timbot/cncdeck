@@ -137,6 +137,14 @@ func classifyMCPTool(name string, rawArgs json.RawMessage) toolActivityMeta {
 			return toolActivityMeta{phase: "background", targetRoute: "#prepare?tab=sim", summary: "Staging program " + nm}
 		}
 		return toolActivityMeta{phase: "background", targetRoute: "#prepare?tab=sim", summary: "Staging G-code program"}
+	case "import_workspace_model":
+		nm := strArg("name")
+		if nm != "" {
+			return toolActivityMeta{phase: "background", targetRoute: "#prepare?tab=sim", summary: "Importing CAD model " + nm}
+		}
+		return toolActivityMeta{phase: "background", targetRoute: "#prepare?tab=sim", summary: "Importing CAD target model"}
+	case "bind_job_target_model":
+		return toolActivityMeta{phase: "background", targetRoute: "#prepare?tab=sim", summary: "Binding CAD target model to job"}
 	case "delete_program":
 		return toolActivityMeta{phase: "background", targetRoute: "#prepare?tab=sim", summary: "Deleting program"}
 	case "simulate_cut":
@@ -167,7 +175,7 @@ func classifyMCPTool(name string, rawArgs json.RawMessage) toolActivityMeta {
 		return toolActivityMeta{phase: "background", targetRoute: "#system", summary: "Updating cutting calibration"}
 	case "configure_simulator_faults", "inject_simulator_fault", "power_cycle_simulator", "replay_flight_recording":
 		return toolActivityMeta{phase: "background", targetRoute: "#system", summary: "Running simulator action (" + name + ")"}
-	case "set_vacuum_policy", "set_watchdog_policy", "set_media_recording_policy", "configure_audio_chatter":
+	case "set_vacuum_policy", "set_job_policy", "set_watchdog_policy", "set_media_recording_policy", "configure_audio_chatter":
 		return toolActivityMeta{phase: "background", targetRoute: "#run", summary: "Updating controller policy (" + name + ")"}
 
 	// Pure read-only queries stay silent so they never clutter the activity strip or trigger Follow.

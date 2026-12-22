@@ -816,8 +816,8 @@ export function vacuumPolicyView(state, { time }) {
   return `<section class="panel machine-vacuum" id="machine-vacuum-panel" aria-labelledby="vacuum-title">
     <div class="panel-head">
       <div>
-        <h2 id="vacuum-title">EXT Vacuum Cooldown Policy</h2>
-        <p class="tele-sub">Automatic job-start, tool-change pause, and post-job cooldown policy for the EXT SSR relay.</p>
+        <h2 id="vacuum-title">Job Completion &amp; EXT Vacuum Policy</h2>
+        <p class="tele-sub">Automatic job-start, tool-change pause, post-job gantry homing, and EXT SSR vacuum cooldown policy.</p>
       </div>
       <div class="actions">
         ${vacStateBadge}
@@ -846,6 +846,10 @@ export function vacuumPolicyView(state, { time }) {
           <label class="inline-check">
             <input id="vac-pause-tc" name="pause_during_tool_change" type="checkbox" ${pol.pause_during_tool_change ? 'checked' : ''}>
             <span>Pause vacuum during tool change</span>
+          </label>
+          <label class="inline-check">
+            <input id="job-home-after" name="home_after_job" type="checkbox" ${state.jobPolicy?.home_after_job ? 'checked' : ''}>
+            <span>Auto-home gantry ($H) after clean job completion</span>
           </label>
         </div>
         <div class="vac-policy-nums">

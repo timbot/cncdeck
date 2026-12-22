@@ -1720,25 +1720,59 @@ export function mountCutSimInspector(root, ctx) {
   }
 
   let cachedModels = [];
+  let cadTargetManual = false;
+  let activeJobId = '';
+  let activeTargetModelId = '';
+  let activeTargetPose = null;
 
-  function autoSelectMatchingCadTarget(programName) {
+  // Deterministic filename convention for pairing G-code with a CAD target STL/STEP:
+  //   <part_slug>.stl               matches <part_slug>_op1.nc, <part_slug>_01_Op1.nc, etc.
+  //   <part_slug>_op1.stl           matches <part_slug>_op1.nc (exact stem wins over base slug)
+  // No fuzzy single-token matching (so unrelated files sharing "op1" never cross-match).
+  function parseCadMatchKeys(filename) {
+    const raw = String(filename || '').split(/[\\/]/).pop().toLowerCase().replace(/\.[^.]+$/, '');
+    const stem = raw.replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+    if (!stem) return { stem: '', slug: '' };
+    // Strip CamCraft file-per-setup index suffix (_01_<setup_name>) first, then op/stage/variant suffixes.
+    let slug = stem.replace(/_\d{2}_[a-z0-9_]+$/, '');
+    slug = slug.replace(/(?:_(?:op\d+[a-z]?|stage\d+[a-z]?|rough|finish|hat|features|tuned|pareto|optipath))+$/, '');
+    slug = slug.replace(/^_+|_+$/g, '');
+    return { stem, slug };
+  }
+
+  function autoSelectMatchingCadTarget(programName, { forceReset = false } = {}) {
     const sel = $('#ws-cutsim-target');
-    if (!sel || sel.value !== 'none' || !programName || !cachedModels.length) return;
-    const progTokens = String(programName).toLowerCase().replace(/\.[^.]+$/, '').split(/[^a-z0-9]+/).filter(w => w.length >= 3);
-    if (!progTokens.length) return;
-    let bestId = '', bestScore = 0;
+    if (!sel) return;
+    if (forceReset) {
+      cadTargetManual = false;
+      sel.value = 'none';
+    }
+    if (cadTargetManual || sel.value !== 'none' || !cachedModels.length) return;
+    if (activeTargetModelId && Array.from(sel.options).some(o => o.value === activeTargetModelId)) {
+      sel.value = activeTargetModelId;
+      const yawEl = $('#ws-cutsim-cad-yaw');
+      if (yawEl && activeTargetPose && Number.isFinite(Number(activeTargetPose.yaw_degrees))) {
+        yawEl.value = String(Number(activeTargetPose.yaw_degrees));
+        yawEl.dataset.touched = '1';
+      }
+      return;
+    }
+    if (!programName) return;
+    const prog = parseCadMatchKeys(programName);
+    if (!prog.stem) return;
+    let exactId = '';
+    let slugId = '';
     for (const m of cachedModels) {
       if (m.catalog_id) continue; // Skip vendor plate/vise fixture models
-      const mName = String(m.name || '').toLowerCase();
-      let score = 0;
-      for (const tok of progTokens) {
-        if (mName.includes(tok)) score++;
-      }
-      if (score > bestScore) {
-        bestScore = score;
-        bestId = m.id;
+      const mod = parseCadMatchKeys(m.name);
+      if (!mod.stem) continue;
+      if (mod.stem === prog.stem && !exactId) {
+        exactId = m.id;
+      } else if (prog.slug && mod.slug === prog.slug && !slugId) {
+        slugId = m.id;
       }
     }
+    const bestId = exactId || slugId;
     if (bestId && Array.from(sel.options).some(o => o.value === bestId)) {
       sel.value = bestId;
     }
@@ -1877,8 +1911,10 @@ export function mountCutSimInspector(root, ctx) {
     }
   }
 
-  function setProgramSource(text, name, { isOriginal = true, transforms = [] } = {}) {
+  function setProgramSource(text, name, { isOriginal = true, transforms = [], jobId = '', targetModelId = '', targetPose = null } = {}) {
     activeProgramText = String(text || '');
+    const prevJobId = activeJobId;
+    const prevTargetModelId = activeTargetModelId;
     if (isOriginal) {
       originalProgramText = activeProgramText;
       preOptiProgramText = activeProgramText;
@@ -1886,6 +1922,9 @@ export function mountCutSimInspector(root, ctx) {
       optiResult = null;
       paretoResult = null;
       appliedParetoId = '';
+      activeJobId = String(jobId || '');
+      activeTargetModelId = String(targetModelId || '');
+      activeTargetPose = targetPose || null;
     } else {
       appliedTransforms = transforms;
       if (!transforms.includes('OptiPath') && !transforms.includes('Pareto')) {
@@ -1893,10 +1932,12 @@ export function mountCutSimInspector(root, ctx) {
       }
     }
     gauntletResult = null;
+    const nameChanged = Boolean(name && name !== activeProgramName);
+    const bindingChanged = isOriginal && (activeJobId !== prevJobId || activeTargetModelId !== prevTargetModelId);
     if (name) activeProgramName = name;
     const ta = $('#ws-cutsim-program');
     if (ta) ta.value = activeProgramText;
-    autoSelectMatchingCadTarget(activeProgramName);
+    autoSelectMatchingCadTarget(activeProgramName, { forceReset: isOriginal && (nameChanged || bindingChanged) });
     syncCadAlignVisibility();
     renderProgramBar();
     renderOptiPathCard();
@@ -1905,7 +1946,7 @@ export function mountCutSimInspector(root, ctx) {
     ctx.onProgramChanged?.(activeProgramName, activeProgramText);
   }
 
-  async function loadQueuedJobFile(jobIdOrPath, name, { intoOp2 = false, isJobId = false } = {}) {
+  async function loadQueuedJobFile(jobIdOrPath, name, { intoOp2 = false, isJobId = false, targetModelId = '', targetPose = null } = {}) {
     const metaEl = !intoOp2 ? $('#ws-cutsim-prog-meta') : null;
     if (metaEl) metaEl.innerHTML = `<span class="fine">Loading ${esc(name || 'program')}…</span>`;
     const url = isJobId
@@ -1927,7 +1968,12 @@ export function mountCutSimInspector(root, ctx) {
     }
     const targetSel = $('#ws-cutsim-target');
     if (targetSel && targetSel.value === 'demo') targetSel.value = 'none';
-    setProgramSource(txt, name, { isOriginal: true });
+    setProgramSource(txt, name, {
+      isOriginal: true,
+      jobId: isJobId ? jobIdOrPath : '',
+      targetModelId,
+      targetPose,
+    });
     setActiveTab('cut');
   }
 
@@ -1941,7 +1987,12 @@ export function mountCutSimInspector(root, ctx) {
     }
     const name = match.name || match.file?.split('/').at(-1) || 'program.nc';
     try {
-      await loadQueuedJobFile(match.id || match.file, name, { ...opts, isJobId: !!match.id });
+      await loadQueuedJobFile(match.id || match.file, name, {
+        ...opts,
+        isJobId: !!match.id,
+        targetModelId: match.target_model_id || '',
+        targetPose: match.target_pose || null,
+      });
       return true;
     } catch (e) {
       if (!disposed) {
@@ -2091,7 +2142,11 @@ export function mountCutSimInspector(root, ctx) {
       const suffix = appliedTransforms.length ? '-prep' : '';
       const rawName = `${base}${suffix}.nc`;
       const cleanName = rawName.replace(/[^a-zA-Z0-9_.-]/g, '_').slice(-62).replace(/^[^a-zA-Z0-9]/, 'p');
-      await ctx.api('/jobs?name=' + encodeURIComponent(cleanName), 'POST', new TextEncoder().encode(text), true);
+      const targetChoice = $('#ws-cutsim-target')?.value || '';
+      const targetQuery = (targetChoice && targetChoice !== 'none')
+        ? '&target_model_id=' + encodeURIComponent(targetChoice)
+        : '';
+      await ctx.api('/jobs?name=' + encodeURIComponent(cleanName) + targetQuery, 'POST', new TextEncoder().encode(text), true);
       if (statusEl) {
         statusEl.textContent = `Sent ${cleanName} to mill — opening Run & monitor…`;
         statusEl.hidden = false;
@@ -2112,6 +2167,7 @@ export function mountCutSimInspector(root, ctx) {
   root.addEventListener('change', async event => {
     const t = event.target;
     if (t.id === 'ws-cutsim-target') {
+      cadTargetManual = true;
       syncCadAlignVisibility();
       return;
     }
@@ -2167,9 +2223,14 @@ export function mountCutSimInspector(root, ctx) {
       const opt = t.options[t.selectedIndex];
       const jobId = opt?.dataset?.jobId || '';
       const target = jobId || t.value;
+      const match = queuedJobs.find(j => (jobId && j.id === jobId) || j.id === target || j.file === target);
       const name = opt?.dataset?.name || target.split('/').at(-1) || 'program.nc';
       try {
-        await loadQueuedJobFile(target, name, { isJobId: !!jobId });
+        await loadQueuedJobFile(target, name, {
+          isJobId: !!jobId,
+          targetModelId: match?.target_model_id || '',
+          targetPose: match?.target_pose || null,
+        });
       } catch (e) {
         $('#ws-cutsim-error').textContent = sentenceCase(e.message || String(e));
         $('#ws-cutsim-error').hidden = false;

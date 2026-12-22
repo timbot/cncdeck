@@ -3,11 +3,13 @@ package api
 import (
 	"cncdeck/carvera"
 	"cncdeck/workspace"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"strconv"
+	"time"
 )
 
 func (s Server) workspaceRoutes(mux *http.ServeMux) {
@@ -55,7 +57,9 @@ func (s Server) workspaceRoutes(mux *http.ServeMux) {
 			respond(w, nil, e)
 			return
 		}
-		v, e := s.Machine.RunJawSweep(r.Context(), q.ID, q.Confirmed)
+		probeCtx, probeCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 12*time.Minute)
+		defer probeCancel()
+		v, e := s.Machine.RunJawSweep(probeCtx, q.ID, q.Confirmed)
 		respond(w, v, e)
 	})
 	mux.HandleFunc("GET /workspace/jaws/indication/latest", func(w http.ResponseWriter, r *http.Request) {

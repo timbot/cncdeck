@@ -551,6 +551,10 @@ func (c *Controller) RunGeneralProbe(ctx context.Context, reviewID string, confi
 
 	runCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
+	if c.ctx != nil {
+		stopCancel := context.AfterFunc(c.ctx, cancel)
+		defer stopCancel()
+	}
 
 	var plannedOrigin *workspace.Vec3
 	err = c.session.transaction(runCtx, func(t *transaction) error {
@@ -623,7 +627,7 @@ func (c *Controller) RunGeneralProbe(ctx context.Context, reviewID string, confi
 	})
 
 	if err == nil && plannedOrigin != nil {
-		check, checkErr := c.inspectTools(ctx)
+		check, checkErr := c.inspectTools(runCtx)
 		switch {
 		case checkErr != nil:
 			err = checkErr
