@@ -18,6 +18,8 @@ const (
 // It is not a calibrated tool record. No visual mesh is used for these checks.
 type ToolEnvelope struct {
 	Diameter       float64 `json:"diameter_mm"`
+	ShankDiameter  float64 `json:"shank_diameter_mm,omitempty"`
+	FluteLength    float64 `json:"flute_length_mm,omitempty"`
 	Stickout       float64 `json:"stickout_mm"`
 	HolderDiameter float64 `json:"holder_diameter_mm"`
 	HolderLength   float64 `json:"holder_length_mm"`
@@ -36,6 +38,12 @@ func validateToolEnvelope(t ToolEnvelope) error {
 		if !finite(v) || v <= 0 || v > 500 {
 			return errors.New("tool envelope dimensions must be positive and at most 500 mm")
 		}
+	}
+	if !finite(t.ShankDiameter) || t.ShankDiameter < 0 || t.ShankDiameter > 500 {
+		return errors.New("tool shank diameter must be non-negative and at most 500 mm")
+	}
+	if !finite(t.FluteLength) || t.FluteLength < 0 || t.FluteLength > 500 {
+		return errors.New("tool flute length must be non-negative and at most 500 mm")
 	}
 	return nil
 }
@@ -329,6 +337,17 @@ func inspectMoves(s Setup, report gcode.Report, options ClearanceOptions) MoveCl
 							fmt.Sprintf("Line %d (G0): rapid move may enter estimated stock", m.Line),
 						)
 					}
+				}
+				if tool != nil && tool.ShankDiameter > tool.Diameter+1e-3 && tool.FluteLength > 0 && tool.FluteLength < tool.Stickout &&
+					sweptHits(segA, segB, stock, tool.ShankDiameter/2, tool.FluteLength, tool.Stickout) {
+					recordHit(
+						"estimated stock · shank",
+						"shank_stock_overlap",
+						"estimated stock",
+						"shank",
+						segA, segB,
+						fmt.Sprintf("Line %d (%s): stepped shank (Ø%.2f mm above %.2f mm LOC) may overlap estimated stock", m.Line, m.Motion, tool.ShankDiameter, tool.FluteLength),
+					)
 				}
 				if tool != nil && sweptHits(segA, segB, stock, tool.HolderDiameter/2, tool.Stickout, tool.Stickout+tool.HolderLength) {
 					recordHit(
@@ -631,6 +650,85 @@ func checkAndUpdateDexelStock(
 				platePts[k], platePts[k+1],
 				msg,
 			)
+		}
+	}
+
+	// Check stepped shank (shank_diameter > flute diameter) above flute_length against remaining stock.
+	if tool.ShankDiameter > tool.Diameter+1e-3 && tool.FluteLength > 0 {
+		shankRadius := tool.ShankDiameter * 0.5
+		shankR2 := shankRadius * shankRadius
+		for k := 0; k < len(stockPts)-1; k++ {
+			a, b := stockPts[k], stockPts[k+1]
+			if math.Min(a[2], b[2])+tool.FluteLength >= maxDexelZ+shankStockMarginMM {
+				continue
+			}
+			ca, cb, ok := clipSegmentXY(a, b, -halfSX-shankRadius, halfSX+shankRadius, -halfSY-shankRadius, halfSY+shankRadius)
+			if !ok {
+				continue
+			}
+			segXY := math.Hypot(cb[0]-ca[0], cb[1]-ca[1])
+			steps := 1
+			if segXY > 0 {
+				steps = int(math.Ceil(segXY / maxStep))
+				if steps < 1 {
+					steps = 1
+				}
+				if steps > 100000 {
+					steps = 100000
+				}
+			}
+			hitShank := false
+			minClearance := math.Inf(1)
+			for step := 0; step <= steps; step++ {
+				t := float64(step) / float64(steps)
+				px := ca[0] + (cb[0]-ca[0])*t
+				py := ca[1] + (cb[1]-ca[1])*t
+				shankZ := ca[2] + (cb[2]-ca[2])*t + tool.FluteLength
+				if shankZ >= maxDexelZ+shankStockMarginMM {
+					continue
+				}
+				ixMin, ixMax, iyMin, iyMax := footprintBounds(px, py, shankRadius, halfSX, halfSY, invDX, invDY, nx, ny)
+				if ixMin > ixMax || iyMin > iyMax {
+					continue
+				}
+				for iy := iyMin; iy <= iyMax; iy++ {
+					cy := -halfSY + (float64(iy)+0.5)*dy
+					dyc := cy - py
+					dy2 := dyc * dyc
+					rowOff := iy * nx
+					for ix := ixMin; ix <= ixMax; ix++ {
+						cx := -halfSX + (float64(ix)+0.5)*dx
+						dxc := cx - px
+						if dxc*dxc+dy2 > shankR2 {
+							continue
+						}
+						h := float64(heights[rowOff+ix])
+						clearance := shankZ - h
+						if clearance < shankStockMarginMM {
+							hitShank = true
+							if clearance < minClearance {
+								minClearance = clearance
+							}
+						}
+					}
+				}
+			}
+			if hitShank {
+				var msg string
+				if minClearance < 0 {
+					msg = fmt.Sprintf("Line %d (%s): stepped shank (Ø%.2f mm above %.2f mm LOC) overlaps remaining stock by %.2f mm", m.Line, m.Motion, tool.ShankDiameter, tool.FluteLength, -minClearance)
+				} else {
+					msg = fmt.Sprintf("Line %d (%s): stepped shank (Ø%.2f mm above %.2f mm LOC) clears remaining stock by only %.2f mm (minimum %.2f mm margin)", m.Line, m.Motion, tool.ShankDiameter, tool.FluteLength, minClearance, shankStockMarginMM)
+				}
+				recordHit(
+					"estimated stock · shank",
+					"shank_stock_overlap",
+					"estimated stock",
+					"shank",
+					platePts[k], platePts[k+1],
+					msg,
+				)
+			}
 		}
 	}
 }

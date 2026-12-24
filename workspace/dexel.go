@@ -44,19 +44,21 @@ const (
 	maxSpindlePowerWarningW      = 180.0
 	carveraAirMaxSpindleRPM      = 13000.0
 	maxThreadmillRadialStepMM    = 0.13
+	shankStockMarginMM           = 0.25
 )
 
 // CutTool describes cutter geometry used for material removal and engagement physics.
 type CutTool struct {
-	Number         int     `json:"number"`
-	Kind           string  `json:"kind"` // "endmill", "ballnose", "chamfer", "vbit", "drill", "facemill", "threadmill"
-	DiameterMM     float64 `json:"diameter_mm"`
-	FluteLengthMM  float64 `json:"flute_length_mm,omitempty"`
-	StickoutMM     float64 `json:"stickout_mm,omitempty"`
-	Flutes         int     `json:"flutes,omitempty"`
-	CornerRadiusMM float64 `json:"corner_radius_mm,omitempty"`
-	TipAngleDeg    float64 `json:"tip_angle_deg,omitempty"`   // default 90° for chamfer/vbit, 118° for drill
-	ToolMaterial   string  `json:"tool_material,omitempty"` // "carbide" (default, E=600 GPa) or "hss" (E=210 GPa)
+	Number          int     `json:"number"`
+	Kind            string  `json:"kind"` // "endmill", "ballnose", "chamfer", "vbit", "drill", "facemill", "threadmill"
+	DiameterMM      float64 `json:"diameter_mm"`
+	ShankDiameterMM float64 `json:"shank_diameter_mm,omitempty"` // optional; when > diameter_mm, checked above flute_length_mm
+	FluteLengthMM   float64 `json:"flute_length_mm,omitempty"`
+	StickoutMM      float64 `json:"stickout_mm,omitempty"`
+	Flutes          int     `json:"flutes,omitempty"`
+	CornerRadiusMM  float64 `json:"corner_radius_mm,omitempty"`
+	TipAngleDeg     float64 `json:"tip_angle_deg,omitempty"`   // default 90° for chamfer/vbit, 118° for drill
+	ToolMaterial    string  `json:"tool_material,omitempty"` // "carbide" (default, E=600 GPa) or "hss" (E=210 GPa)
 }
 
 // MaterialLimits defines conservative Carvera Air (200 W spindle) cutting limits and Kienzle energy parameters for a material.
@@ -294,6 +296,9 @@ func normalizeCutTool(t CutTool, allowZeroDefault bool) (CutTool, error) {
 	}
 	if !finite(t.DiameterMM) || t.DiameterMM <= 0 || t.DiameterMM > 500 {
 		return CutTool{}, errors.New("tool diameter must be positive and at most 500 mm")
+	}
+	if !finite(t.ShankDiameterMM) || t.ShankDiameterMM < 0 || t.ShankDiameterMM > 500 {
+		return CutTool{}, errors.New("tool shank diameter must be non-negative and at most 500 mm")
 	}
 	if !finite(t.FluteLengthMM) || t.FluteLengthMM < 0 || t.FluteLengthMM > 500 {
 		return CutTool{}, errors.New("tool flute length must be non-negative and at most 500 mm")
@@ -774,6 +779,11 @@ func SimulateCut(setup Setup, program []byte, opts CutSimOptions) (CutSimResult,
 	var helixCenterX, helixCenterY, helixStartZ float64
 	var helixWarned bool
 
+	var drillActive bool
+	var drillToolNum int
+	var drillX, drillY, drillEntryZ, drillMaxDepth, drillLastClearDepth float64
+	var drillWarned bool
+
 	type threadHoleState struct {
 		committedMaxOrbit float64
 		activePassOrbit   float64
@@ -788,6 +798,8 @@ func SimulateCut(setup Setup, program []byte, opts CutSimOptions) (CutSimResult,
 		if !isSimulatableMove(m) {
 			helixActive = false
 			helixWarned = false
+			drillActive = false
+			drillWarned = false
 			continue
 		}
 
@@ -999,6 +1011,17 @@ func SimulateCut(setup Setup, program []byte, opts CutSimOptions) (CutSimResult,
 					helixActive = false
 					helixWarned = false
 				}
+				if drillActive {
+					endPt := stockPts[len(stockPts)-1]
+					if toolNum != drillToolNum || xyLen > tool.DiameterMM*0.5 || math.Hypot(endPt[0]-drillX, endPt[1]-drillY) > tool.DiameterMM*0.5 {
+						drillActive = false
+						drillWarned = false
+					} else if endPt[2] >= drillEntryZ+0.15 {
+						// Full chip-clearing retract above the hole entry surface.
+						drillLastClearDepth = drillMaxDepth
+						drillWarned = false
+					}
+				}
 			}
 			continue
 		}
@@ -1092,6 +1115,7 @@ func SimulateCut(setup Setup, program []byte, opts CutSimOptions) (CutSimResult,
 		var moveRemovedVol float64
 		var maxDepth float64
 		var maxDepthPt Vec3
+		movePreCutMaxH := math.Inf(-1)
 		var throughCutDepth float64
 		var throughCutPt Vec3
 		hitThroughCut := false
@@ -1201,6 +1225,9 @@ func SimulateCut(setup Setup, program []byte, opts CutSimOptions) (CutSimResult,
 							if moveStamp[idx] != moveSeq {
 								moveStamp[idx] = moveSeq
 								cellBefore[idx] = heights[idx]
+							}
+							if prevH := float64(cellBefore[idx]); prevH > movePreCutMaxH {
+								movePreCutMaxH = prevH
 							}
 							heights[idx] = float32(clampedZ)
 							moveRemovedVol += (oldZ - clampedZ) * cellArea
@@ -1373,6 +1400,89 @@ func SimulateCut(setup Setup, program []byte, opts CutSimOptions) (CutSimResult,
 			res.MoveStatsTruncated = true
 		}
 
+		// Stepped-shank collision check against remaining dexel stock when shank > flute diameter.
+		// Checks every cell within shank_diameter/2 against tipZ + flute_length_mm (with taper/deflection margin).
+		if tool.ShankDiameterMM > tool.DiameterMM+1e-3 && tool.FluteLengthMM > 0 {
+			shankR := tool.ShankDiameterMM * 0.5
+			shankR2 := shankR * shankR
+			hitShank := false
+			minShankClearance := math.Inf(1)
+			var shankHitPt Vec3
+			for s := 0; s < len(stockPts)-1; s++ {
+				a, b := stockPts[s], stockPts[s+1]
+				if math.Min(a[2], b[2])+tool.FluteLengthMM >= sz+shankStockMarginMM {
+					continue
+				}
+				ca, cb, ok := clipSegmentXY(a, b, -halfSX-shankR, halfSX+shankR, -halfSY-shankR, halfSY+shankR)
+				if !ok {
+					continue
+				}
+				segXY := math.Hypot(cb[0]-ca[0], cb[1]-ca[1])
+				steps := 1
+				if segXY > 0 {
+					steps = int(math.Ceil(segXY / maxStep))
+					if steps < 1 {
+						steps = 1
+					}
+					if steps > 100000 {
+						steps = 100000
+					}
+				}
+				for k := 0; k <= steps; k++ {
+					t := float64(k) / float64(steps)
+					px := ca[0] + (cb[0]-ca[0])*t
+					py := ca[1] + (cb[1]-ca[1])*t
+					shankZ := ca[2] + (cb[2]-ca[2])*t + tool.FluteLengthMM
+					if shankZ >= sz+shankStockMarginMM {
+						continue
+					}
+					ixMin, ixMax, iyMin, iyMax := footprintBounds(px, py, shankR, halfSX, halfSY, invDX, invDY, nx, ny)
+					if ixMin > ixMax || iyMin > iyMax {
+						continue
+					}
+					for iy := iyMin; iy <= iyMax; iy++ {
+						cy := -halfSY + (float64(iy)+0.5)*dy
+						dyc := cy - py
+						dy2 := dyc * dyc
+						rowOff := iy * nx
+						for ix := ixMin; ix <= ixMax; ix++ {
+							cx := -halfSX + (float64(ix)+0.5)*dx
+							dxc := cx - px
+							if dxc*dxc+dy2 > shankR2 {
+								continue
+							}
+							h := float64(heights[rowOff+ix])
+							clearance := shankZ - h
+							if clearance < shankStockMarginMM {
+								hitShank = true
+								if clearance < minShankClearance {
+									minShankClearance = clearance
+									shankHitPt = Vec3{cx, cy, h}
+								}
+							}
+						}
+					}
+				}
+			}
+			if hitShank {
+				var msg string
+				if minShankClearance < 0 {
+					msg = fmt.Sprintf("Line %d (%s): stepped shank (Ø%.2f mm above %.2f mm LOC) overlaps remaining stock by %.2f mm", m.Line, m.Motion, tool.ShankDiameterMM, tool.FluteLengthMM, -minShankClearance)
+				} else {
+					msg = fmt.Sprintf("Line %d (%s): stepped shank (Ø%.2f mm above %.2f mm LOC) clears remaining stock by only %.2f mm (minimum %.2f mm margin)", m.Line, m.Motion, tool.ShankDiameterMM, tool.FluteLengthMM, minShankClearance, shankStockMarginMM)
+				}
+				addWarning(PhysicsWarning{
+					Line:        m.Line,
+					Code:        "shank_stock_overlap",
+					Severity:    "error",
+					Message:     msg,
+					Metric:      minShankClearance,
+					Limit:       shankStockMarginMM,
+					Coordinates: setup.Stock.Pose.Apply(shankHitPt),
+				})
+			}
+		}
+
 		// Emit structured physics warnings for this move.
 		if hitThroughCut {
 			addWarning(PhysicsWarning{
@@ -1489,6 +1599,51 @@ func SimulateCut(setup Setup, program []byte, opts CutSimOptions) (CutSimResult,
 			} else if xyLen > tool.DiameterMM {
 				helixActive = false
 				helixWarned = false
+			}
+			// Track deep drilling without full chip-clearing retracts (catches both unpecked
+			// plunges and G73 partial chip-break retracts that stay buried in deep metal bores).
+			if tool.Kind == "drill" && tool.DiameterMM > 0 && matLimits.Kc11MPa >= 600 {
+				endPt := stockPts[len(stockPts)-1]
+				if drillActive && (toolNum != drillToolNum || xyLen > tool.DiameterMM*0.5 || math.Hypot(endPt[0]-drillX, endPt[1]-drillY) > tool.DiameterMM*0.5) {
+					drillActive = false
+					drillWarned = false
+				}
+				if dz > 0.05 && xyLen <= 0.1 && drillActive {
+					if endPt[2] >= drillEntryZ+0.15 {
+						drillLastClearDepth = drillMaxDepth
+						drillWarned = false
+					}
+				} else if m.Arc == nil && dz < -1e-4 && xyLen <= 0.1 && moveRemovedVol > 0 && !math.IsInf(movePreCutMaxH, -1) {
+					if !drillActive {
+						drillActive = true
+						drillToolNum = toolNum
+						drillX, drillY = endPt[0], endPt[1]
+						drillEntryZ = movePreCutMaxH
+						drillMaxDepth = 0
+						drillLastClearDepth = 0
+						drillWarned = false
+					}
+					holeDepth := drillEntryZ - endPt[2]
+					if holeDepth > drillMaxDepth {
+						drillMaxDepth = holeDepth
+					}
+					depthSinceClear := holeDepth - drillLastClearDepth
+					if !drillWarned && holeDepth > tool.DiameterMM*2.0 && depthSinceClear > tool.DiameterMM*1.5 {
+						drillWarned = true
+						addWarning(PhysicsWarning{
+							Line:        m.Line,
+							Code:        "deep_drill_no_full_retract",
+							Severity:    "warning",
+							Message:     fmt.Sprintf("Line %d (%s): drill descends %.1f mm (%.1fxD, %.1f mm since last full retract) into %s without retracting above hole entry — use full chip-clearing pecks (G83 / cycle: deep) on vacuum-only mills to prevent chip packing and drill breakage", m.Line, m.Motion, holeDepth, holeDepth/tool.DiameterMM, depthSinceClear, matLimits.Name),
+							Metric:      depthSinceClear,
+							Limit:       tool.DiameterMM * 1.5,
+							Coordinates: warnPlatePt,
+						})
+					}
+				}
+			} else if drillActive {
+				drillActive = false
+				drillWarned = false
 			}
 			if dz < -1e-6 && feedVal > 0 && pathLen > 1e-9 {
 				plungeRate := feedVal * (-dz / pathLen)

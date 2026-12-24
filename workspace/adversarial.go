@@ -302,6 +302,7 @@ func isBlockingHazardCode(code string) bool {
 		"through_cut_into_parallels",
 		"fixture_overlap",
 		"holder_stock_overlap",
+		"shank_stock_overlap",
 		"travel_limit",
 		"spindle_power_limit",
 		"restart_failed":
@@ -408,8 +409,10 @@ func RunPreFlightGauntlet(setup Setup, program []byte, opts GauntletOptions) (Pr
 		criticalCodes := []string{
 			"rapid_into_uncut_stock",
 			"through_cut_into_parallels",
+			"shank_stock_overlap",
 			"spindle_power_limit",
 			"steep_tight_helix",
+			"deep_drill_no_full_retract",
 			"excessive_plunge_rate",
 			"depth_exceeds_flute_length",
 		}
@@ -432,11 +435,11 @@ func RunPreFlightGauntlet(setup Setup, program []byte, opts GauntletOptions) (Pr
 		if pf, pfErr := InspectProgramWithClearance(modSetup, program, clrOpts); pfErr == nil {
 			codeCounts := map[string]int{}
 			for _, iss := range pf.MoveClearance.Issues {
-				if iss.Code == "fixture_overlap" || iss.Code == "holder_stock_overlap" || iss.Code == "rapid_into_stock" {
+				if iss.Code == "fixture_overlap" || iss.Code == "holder_stock_overlap" || iss.Code == "shank_stock_overlap" || iss.Code == "rapid_into_stock" {
 					codeCounts[iss.Code]++
 				}
 			}
-			for _, code := range []string{"fixture_overlap", "holder_stock_overlap", "rapid_into_stock"} {
+			for _, code := range []string{"fixture_overlap", "holder_stock_overlap", "shank_stock_overlap", "rapid_into_stock"} {
 				if cnt := codeCounts[code]; cnt > 0 {
 					res.CriticalWarnings = append(res.CriticalWarnings, fmt.Sprintf("%s (%dx)", code, cnt))
 					hasHardBlocker = true
@@ -945,7 +948,7 @@ func replaceSWordOutsideParens(code string, fn func(curRPM float64) (float64, bo
 func countWarnings(wc map[string]int) (total int, critical int) {
 	for code, cnt := range wc {
 		total += cnt
-		if isBlockingHazardCode(code) || code == "steep_tight_helix" || code == "excessive_plunge_rate" || code == "depth_exceeds_flute_length" {
+		if isBlockingHazardCode(code) || code == "steep_tight_helix" || code == "deep_drill_no_full_retract" || code == "excessive_plunge_rate" || code == "depth_exceeds_flute_length" {
 			critical += cnt
 		}
 	}

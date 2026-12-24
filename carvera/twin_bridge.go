@@ -188,11 +188,11 @@ func (c *Controller) buildCutPhysicsProvider() simulator.CutPhysicsProvider {
 			cur := loads[warn.Line]
 			cur.Line = warn.Line
 			switch warn.Code {
-			case "steep_tight_helix":
+			case "steep_tight_helix", "deep_drill_no_full_retract":
 				cur.SteepTightHelix = true
 			case "rapid_into_uncut_stock", "rapid_into_stock":
 				cur.RapidIntoStock = true
-			case "through_cut_into_parallels", "fixture_overlap", "fixture_collision", "holder_stock_overlap":
+			case "through_cut_into_parallels", "fixture_overlap", "fixture_collision", "holder_stock_overlap", "shank_stock_overlap":
 				cur.FixtureCollision = true
 			}
 			loads[warn.Line] = cur

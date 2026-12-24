@@ -353,8 +353,16 @@ func (c *Controller) CalibrateProbe(ctx context.Context, spec ProbeCalibrationSp
 		return ProbeCalibration{}, err
 	}
 
-	runCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	if err := ctx.Err(); err != nil {
+		_, _ = c.finishMachiningRecord(rec, err, spec)
+		return ProbeCalibration{}, err
+	}
+	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Minute)
 	defer cancel()
+	if c.ctx != nil {
+		stopCancel := context.AfterFunc(c.ctx, cancel)
+		defer stopCancel()
+	}
 
 	var spanX, spanY float64
 	err = c.session.transaction(runCtx, func(t *transaction) error {
@@ -683,8 +691,16 @@ func (c *Controller) ProbeStockAngle(ctx context.Context, spec StockAngleSpec, c
 		return StockAngleResult{}, err
 	}
 
-	runCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	if err := ctx.Err(); err != nil {
+		_, _ = c.finishMachiningRecord(rec, err, res)
+		return StockAngleResult{}, err
+	}
+	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 	defer cancel()
+	if c.ctx != nil {
+		stopCancel := context.AfterFunc(c.ctx, cancel)
+		defer stopCancel()
+	}
 
 	searchMoveMode := "x"
 	traverseMoveMode := "y"

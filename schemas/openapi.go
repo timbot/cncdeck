@@ -1900,6 +1900,7 @@ func buildSchemas() map[string]any {
 					},
 				},
 				"diameter_mm":          numberType(),
+				"shank_diameter_mm":    numberType(),
 				"flute_length_mm":      numberType(),
 				"stickout_mm":          numberType(),
 				"flutes":               integerType(),

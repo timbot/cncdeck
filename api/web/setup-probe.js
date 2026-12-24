@@ -63,6 +63,7 @@ export function mountSetupProbeInspector(host, ctx) {
   let machiningSetup = null;
   let surfaceMaps = [];
   let selectedMapId = '';
+  let selectedMapUserTouched = false;
   let reliefScale = 5;
   let jogOpen = false;
   let jogStep = 1;
@@ -148,20 +149,28 @@ export function mountSetupProbeInspector(host, ctx) {
   }
 
   function selectedMap() {
-    if (!surfaceMaps.length) return null;
-    return surfaceMaps.find(m => m.id === selectedMapId) || surfaceMaps[0];
+    if (!surfaceMaps.length || !selectedMapId) return null;
+    return surfaceMaps.find(m => m.id === selectedMapId) || null;
   }
 
   function sync3DOverlays() {
     if (!panelActive || disposed) return;
+    const activeWcs = WCS_OPTIONS.includes(machiningSetup?.active_wcs) ? machiningSetup.active_wcs : 'G54';
     const map = selectedMap();
     if (!map || reliefScale <= 0) {
       ctx.scene?.clearSurfaceMapOverlay?.();
     } else {
-      ctx.scene?.renderSurfaceMapOverlay?.(map, { exaggeration: reliefScale, visible: true });
+      ctx.scene?.renderSurfaceMapOverlay?.(map, {
+        exaggeration: reliefScale,
+        visible: true,
+        wcsMatchesWorkOrigin: (map.wcs || 'G54') === activeWcs,
+      });
     }
     const d = ensureMapDraft();
-    ctx.scene?.renderSurfaceGridPreview?.(d, true, { wcsProbed: isWcsProbed(d.wcs) });
+    ctx.scene?.renderSurfaceGridPreview?.(d, true, {
+      wcsProbed: isWcsProbed(d.wcs),
+      wcsMatchesWorkOrigin: (d.wcs || 'G54') === activeWcs,
+    });
   }
 
   function programXYBounds() {
@@ -403,6 +412,7 @@ export function mountSetupProbeInspector(host, ctx) {
     const mapPicker = surfaceMaps.length
       ? `<div class="sp-map-toolbar">
           <select id="sp-map-select" aria-label="Select Z surface map">
+            <option value="" ${!cur ? 'selected' : ''}>None (hide 3D heatmap)</option>
             ${surfaceMaps.map(m => {
               const span = Number.isFinite(m.max_z_mm) && Number.isFinite(m.min_z_mm) ? (m.max_z_mm - m.min_z_mm).toFixed(3) : '0.000';
               return `<option value="${esc(m.id)}" ${cur?.id === m.id ? 'selected' : ''}>${esc(m.wcs || 'G54')} · ${m.nx}×${m.ny} (${fmt(m.width_x_mm, 0)}×${fmt(m.height_y_mm, 0)} mm · Δ${span} mm)</option>`;
@@ -520,7 +530,13 @@ export function mountSetupProbeInspector(host, ctx) {
       }
     }
     surfaceMaps = Array.isArray(maps) ? maps : [];
-    if (!selectedMapId && surfaceMaps.length) selectedMapId = surfaceMaps[0].id;
+    if (!selectedMapUserTouched) {
+      const curWcs = WCS_OPTIONS.includes(machiningSetup?.active_wcs) ? machiningSetup.active_wcs : (mapDraft?.wcs || 'G54');
+      const matching = surfaceMaps.find(m => (m.wcs || 'G54') === curWcs);
+      selectedMapId = matching ? matching.id : '';
+    } else if (selectedMapId && !surfaceMaps.some(m => m.id === selectedMapId)) {
+      selectedMapId = '';
+    }
     if (!isEditingForm()) render();
     else sync3DOverlays();
   }
@@ -670,6 +686,7 @@ export function mountSetupProbeInspector(host, ctx) {
       return;
     }
     if (t.id === 'sp-map-select') {
+      selectedMapUserTouched = true;
       selectedMapId = t.value;
       render();
       return;
@@ -736,7 +753,10 @@ export function mountSetupProbeInspector(host, ctx) {
           await refreshData();
           throw new Error(res.error || `Surface map ${res.state}`);
         }
-        if (res?.id) selectedMapId = res.id;
+        if (res?.id) {
+          selectedMapUserTouched = true;
+          selectedMapId = res.id;
+        }
         await refreshData();
       }, 'surface');
     }

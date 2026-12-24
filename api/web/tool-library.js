@@ -132,10 +132,14 @@ function toolEditorForm(draft) {
         </select>
       </div>
     </div>
-    <div class="form-grid three">
+    <div class="form-grid">
       <div>
         <label for="tl-diameter">Diameter (mm)</label>
         <input id="tl-diameter" name="diameter_mm" type="number" min="0.05" max="50" step="any" value="${esc(draft.diameter_mm)}" required>
+      </div>
+      <div>
+        <label for="tl-shank-dia">Shank Ø (mm, optional)</label>
+        <input id="tl-shank-dia" name="shank_diameter_mm" type="number" min="0" max="50" step="any" value="${esc(draft.shank_diameter_mm ?? '')}" placeholder="Same as flute Ø">
       </div>
       <div>
         <label for="tl-flute-length">Flute length (mm)</label>
@@ -270,6 +274,7 @@ export function syncToolDraftFromForm(form, draft) {
     name: String(fd.get('name') ?? draft.name ?? ''),
     kind: String(fd.get('kind') || draft.kind || 'endmill'),
     diameter_mm: numVal('diameter_mm', draft.diameter_mm),
+    shank_diameter_mm: numVal('shank_diameter_mm', draft.shank_diameter_mm ?? 0),
     flute_length_mm: numVal('flute_length_mm', draft.flute_length_mm),
     stickout_mm: numVal('stickout_mm', draft.stickout_mm),
     flutes: numVal('flutes', draft.flutes),
@@ -303,6 +308,7 @@ export function toolLibraryTableMarkup(state, { fmt, date }) {
       ? `<span class="mono">${fmt(t.last_measured_tlo_mm, 3)} mm</span>${t.last_calibrated_at ? `<span class="job-subline">${esc(date(t.last_calibrated_at))}</span>` : ''}`
       : '<span class="fine">Uncalibrated</span>';
     const geometry = `Ø${formatDiameter(t.diameter_mm)} · L${fmt(t.stickout_mm, 1)}\u00a0mm` +
+      (t.shank_diameter_mm > t.diameter_mm + 0.01 ? ` · Shank Ø${formatDiameter(t.shank_diameter_mm)}` : '') +
       (t.flutes ? ` · ${t.flutes}F` : '') +
       (t.corner_radius_mm > 0 ? ` · R${fmt(t.corner_radius_mm, 2)}` : '') +
       (t.pitch_mm > 0 ? ` · P${t.pitch_min_mm > 0 ? fmt(t.pitch_min_mm, 2) + '–' : ''}${fmt(t.pitch_mm, 2)}` : '') +

@@ -718,8 +718,9 @@ func (s *Server) registerPillarTools() {
 		"properties": map[string]any{
 			"number":           map[string]any{"type": "integer"},
 			"kind":             map[string]any{"type": "string", "enum": []string{"endmill", "ballnose", "chamfer", "vbit", "drill", "facemill"}},
-			"diameter_mm":      map[string]any{"type": "number"},
-			"flute_length_mm":  map[string]any{"type": "number"},
+			"diameter_mm":       map[string]any{"type": "number"},
+			"shank_diameter_mm": map[string]any{"type": "number"},
+			"flute_length_mm":   map[string]any{"type": "number"},
 			"stickout_mm":      map[string]any{"type": "number"},
 			"flutes":           map[string]any{"type": "integer"},
 			"corner_radius_mm": map[string]any{"type": "number"},
@@ -1120,6 +1121,8 @@ func (s *Server) registerPillarTools() {
 				"description": "Optional explicit cylindrical cutter and holder envelope.",
 				"properties": map[string]any{
 					"diameter_mm":        map[string]any{"type": "number"},
+					"shank_diameter_mm":  map[string]any{"type": "number"},
+					"flute_length_mm":    map[string]any{"type": "number"},
 					"stickout_mm":        map[string]any{"type": "number"},
 					"holder_diameter_mm": map[string]any{"type": "number"},
 					"holder_length_mm":   map[string]any{"type": "number"},
@@ -1590,13 +1593,14 @@ func cutToolFromLibrary(td carvera.ToolDefinition) (workspace.CutTool, bool) {
 		return workspace.CutTool{}, false
 	}
 	return workspace.CutTool{
-		Number:         td.Number,
-		Kind:           kind,
-		DiameterMM:     td.DiameterMM,
-		FluteLengthMM:  td.FluteLengthMM,
-		StickoutMM:     td.StickoutMM,
-		Flutes:         td.Flutes,
-		CornerRadiusMM: td.CornerRadiusMM,
+		Number:          td.Number,
+		Kind:            kind,
+		DiameterMM:      td.DiameterMM,
+		ShankDiameterMM: td.ShankDiameterMM,
+		FluteLengthMM:   td.FluteLengthMM,
+		StickoutMM:      td.StickoutMM,
+		Flutes:          td.Flutes,
+		CornerRadiusMM:  td.CornerRadiusMM,
 	}, true
 }
 

@@ -549,7 +549,13 @@ func (c *Controller) RunGeneralProbe(ctx context.Context, reviewID string, confi
 		return pid == reviewID
 	}, "Superseded by direct probe execution.", rec.ID)
 
-	runCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	if err := ctx.Err(); err != nil {
+		return c.finishMachiningRecord(rec, err, res)
+	}
+	// Once physical probing begins, detach from caller HTTP/MCP timeouts so a
+	// slow probe still completes, parks, verifies WCS, and persists its record;
+	// explicit Halt and controller shutdown (c.ctx) still abort immediately.
+	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Minute)
 	defer cancel()
 	if c.ctx != nil {
 		stopCancel := context.AfterFunc(c.ctx, cancel)

@@ -842,6 +842,7 @@ func (s *Server) registerTools() {
 			"name":               map[string]any{"type": "string"},
 			"kind":               map[string]any{"type": "string", "enum": []string{"endmill", "ballnose", "chamfer", "drill", "facemill", "vbit", "engraver", "probe_3d", "probe_z"}},
 			"diameter_mm":        map[string]any{"type": "number"},
+			"shank_diameter_mm":  map[string]any{"type": "number", "description": "Optional shank diameter in mm when wider than cutting diameter (e.g. 3.175 mm shank on a 5/64 in stub endmill)."},
 			"flute_length_mm":    map[string]any{"type": "number"},
 			"stickout_mm":        map[string]any{"type": "number"},
 			"flutes":             map[string]any{"type": "integer"},
@@ -1564,7 +1565,9 @@ func (s *Server) registerTools() {
 					for _, code := range []string{
 						"rapid_into_uncut_stock",
 						"through_cut_into_parallels",
+						"shank_stock_overlap",
 						"steep_tight_helix",
+						"deep_drill_no_full_retract",
 					} {
 						if cnt := simRes.WarningCounts[code]; cnt > 0 {
 							blockers = append(blockers, fmt.Sprintf("%s (%dx)", code, cnt))
@@ -1581,11 +1584,11 @@ func (s *Server) registerTools() {
 					}
 					clrCounts := map[string]int{}
 					for _, iss := range clrRes.MoveClearance.Issues {
-						if iss.Code == "fixture_overlap" || iss.Code == "holder_stock_overlap" {
+						if iss.Code == "fixture_overlap" || iss.Code == "holder_stock_overlap" || iss.Code == "shank_stock_overlap" {
 							clrCounts[iss.Code]++
 						}
 					}
-					for _, code := range []string{"fixture_overlap", "holder_stock_overlap"} {
+					for _, code := range []string{"fixture_overlap", "holder_stock_overlap", "shank_stock_overlap"} {
 						if cnt := clrCounts[code]; cnt > 0 {
 							blockers = append(blockers, fmt.Sprintf("%s (%dx)", code, cnt))
 						}

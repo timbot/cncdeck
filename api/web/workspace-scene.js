@@ -855,6 +855,25 @@ export function createScene(host, fixtures) {
     outColor.setRGB(r/255,g/255,b/255,THREE.SRGBColorSpace);
     return outColor;
   }
+  function resolveSurfaceOverlayBase(aabb,stockPos,spanX,spanY,originX,originY,opts={}){
+    const centeredOrigin=originX<0||originY<0;
+    const rawProbed=setup?.work_origin_probed&&Array.isArray(setup?.work_origin?.position)?setup.work_origin.position:null;
+    let useProbed=!!rawProbed&&opts.wcsMatchesWorkOrigin!==false;
+    if(useProbed&&aabb){
+      // Guard against plotting a centered-origin map (e.g. G55 [-32,-46]) at a corner-probed
+      // G54 work_origin (near aabb.minX/minY), or vice versa, which shifts the heatmap off the stock.
+      const distCorner=Math.hypot(rawProbed[0]-aabb.minX,rawProbed[1]-aabb.minY);
+      const distCenter=Math.hypot(rawProbed[0]-aabb.centerX,rawProbed[1]-aabb.centerY);
+      const probedLooksCentered=distCenter<distCorner;
+      if(centeredOrigin!==probedLooksCentered){
+        useProbed=false;
+      }
+    }
+    const baseX=useProbed?rawProbed[0]:(aabb?(centeredOrigin?aabb.centerX:aabb.minX):(Array.isArray(stockPos)?(stockPos[0]-(centeredOrigin?0:spanX*0.5)):0));
+    const baseY=useProbed?rawProbed[1]:(aabb?(centeredOrigin?aabb.centerY:aabb.minY):(Array.isArray(stockPos)?(stockPos[1]-(centeredOrigin?0:spanY*0.5)):0));
+    const woYawRad=useProbed?((Number(setup.work_origin?.yaw_degrees)||0)*Math.PI/180):0;
+    return {baseX,baseY,cosY:Math.cos(woYawRad),sinY:Math.sin(woYawRad)};
+  }
   function clearSurfaceMapOverlay(shouldRender=true){
     clear(surfaceMapGroup);
     if(shouldRender&&camera)render();
@@ -902,12 +921,7 @@ export function createScene(host, fixtures) {
     const heightY=Number.isFinite(grid.height_y_mm)&&grid.height_y_mm>0?grid.height_y_mm:spanY;
     const dx=widthX/(nx-1);
     const dy=heightY/(ny-1);
-    const centeredOrigin=originX<0||originY<0;
-    const probedOrigin=setup.work_origin_probed&&Array.isArray(setup.work_origin?.position)?setup.work_origin.position:null;
-    const baseX=probedOrigin?probedOrigin[0]:(aabb?(centeredOrigin?aabb.centerX:aabb.minX):(stockPos[0]-(centeredOrigin?0:spanX*0.5)));
-    const baseY=probedOrigin?probedOrigin[1]:(aabb?(centeredOrigin?aabb.centerY:aabb.minY):(stockPos[1]-(centeredOrigin?0:spanY*0.5)));
-    const woYawRad=(Number(setup.work_origin?.yaw_degrees)||0)*Math.PI/180;
-    const cosY=Math.cos(woYawRad),sinY=Math.sin(woYawRad);
+    const {baseX,baseY,cosY,sinY}=resolveSurfaceOverlayBase(aabb,stockPos,spanX,spanY,originX,originY,opts);
     const topZ=aabb?aabb.topZ:(stockPos[2]+stockSize[2]);
 
     const vertCount=nx*ny;
@@ -1056,13 +1070,10 @@ export function createScene(host, fixtures) {
     const hy=Number(spec.height_y_mm);
     if(!Number.isFinite(ox)||!Number.isFinite(oy)||!(wx>0)||!(hy>0)){if(camera)render();return;}
     const aabb=stockPlateAABB();
-    const wOrigin=setup.work_origin?.position;
-    const centeredOrigin=ox<0||oy<0;
-    const probedOrigin=setup.work_origin_probed&&Array.isArray(wOrigin)?wOrigin:null;
-    const baseX=probedOrigin?probedOrigin[0]:(aabb?(centeredOrigin?aabb.centerX:aabb.minX):(Array.isArray(wOrigin)?wOrigin[0]:0));
-    const baseY=probedOrigin?probedOrigin[1]:(aabb?(centeredOrigin?aabb.centerY:aabb.minY):(Array.isArray(wOrigin)?wOrigin[1]:0));
-    const woYawRad=(Number(setup.work_origin?.yaw_degrees)||0)*Math.PI/180;
-    const cosY=Math.cos(woYawRad),sinY=Math.sin(woYawRad);
+    const stockPos=setup.stock?.pose?.position;
+    const spanX=aabb?aabb.sizeX:(setup.stock?.size?.[0]||wx);
+    const spanY=aabb?aabb.sizeY:(setup.stock?.size?.[1]||hy);
+    const {baseX,baseY,cosY,sinY}=resolveSurfaceOverlayBase(aabb,stockPos,spanX,spanY,ox,oy,opts);
     const zPlane=(aabb?aabb.topZ:(setup.plate?.size?.[2]??17.8))+1.2;
     const dx=wx/(nx-1),dy=hy/(ny-1);
     const pathPts=[];

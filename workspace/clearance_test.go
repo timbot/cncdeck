@@ -499,6 +499,75 @@ func TestMoveClearanceSimulatedStockRemoval(t *testing.T) {
 	if len(resLong.MoveClearance.Issues) != 0 {
 		t.Fatalf("expected T2 with 25 mm stickout to clear stock cleanly, got %+v", resLong.MoveClearance.Issues)
 	}
+
+	// Negative test 3: stepped-shank T3 (5/64" 1.9844 mm flute, 4.76 mm LOC, 1/8" 3.175 mm shank)
+	// cutting to Z=-6.0 mm beside uncut stock -> shank base at -1.24 mm collides with uncut wall!
+	t3Env := ToolEnvelope{
+		Diameter:       1.9844,
+		ShankDiameter:  3.175,
+		FluteLength:    4.76,
+		Stickout:       19.0,
+		HolderDiameter: 16.0,
+		HolderLength:   25.0,
+	}
+	t3Cut := CutTool{
+		Number:          3,
+		Kind:            "endmill",
+		DiameterMM:      1.9844,
+		ShankDiameterMM: 3.175,
+		FluteLengthMM:   4.76,
+		StickoutMM:      19.0,
+		Flutes:          2,
+	}
+	t3Opts := ClearanceOptions{
+		Tool:                 &t3Env,
+		ToolEnvelopes:        map[int]ToolEnvelope{3: t3Env},
+		CutTools:             map[int]CutTool{3: t3Cut},
+		InitialPosition:      &start,
+		SimulateStockRemoval: true,
+		ProbedStockTop:       true,
+	}
+	t3DeepProg := strings.Join([]string{
+		"G21 G90 G54 G17",
+		"T3",
+		"G0 X0 Y0 Z15",
+		"G1 Z-3.0 F120",
+		"G1 X5 Y0 F300",
+		"G1 Z-6.0 F120",
+		"G1 X0 Y0 F300",
+		"G0 Z15",
+		"M30",
+	}, "\n")
+	resT3Deep, err := InspectProgramWithClearance(s, []byte(t3DeepProg), t3Opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundShank := false
+	for _, iss := range resT3Deep.MoveClearance.Issues {
+		if iss.Code == "shank_stock_overlap" {
+			foundShank = true
+		}
+	}
+	if !foundShank {
+		t.Fatalf("expected shank_stock_overlap for T3 stepped shank at Z=-6.0 mm, got %+v", resT3Deep.MoveClearance.Issues)
+	}
+	// Within LOC (Z=-4.0 mm) must pass with 0 shank issues.
+	t3ShallowProg := strings.Join([]string{
+		"G21 G90 G54 G17",
+		"T3",
+		"G0 X0 Y0 Z15",
+		"G1 Z-4.0 F120",
+		"G1 X5 Y0 F300",
+		"G0 Z15",
+		"M30",
+	}, "\n")
+	resT3Shallow, err := InspectProgramWithClearance(s, []byte(t3ShallowProg), t3Opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resT3Shallow.MoveClearance.Issues) != 0 {
+		t.Fatalf("expected T3 within LOC (Z=-4.0 mm) to clear cleanly, got %+v", resT3Shallow.MoveClearance.Issues)
+	}
 }
 
 func TestMoveClearanceProbedStockTopLowersDexelHeight(t *testing.T) {

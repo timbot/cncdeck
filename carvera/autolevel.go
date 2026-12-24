@@ -353,12 +353,19 @@ func (c *Controller) RunSurfaceMap(ctx context.Context, reviewID string, confirm
 		return Record{}, err
 	}
 
+	if err := ctx.Err(); err != nil {
+		return c.finishMachiningRecord(rec, err, grid)
+	}
 	timeout := 10 * time.Minute
 	if est := time.Duration(p.EstimatedDurationSec*3) * time.Second; est > timeout {
 		timeout = est
 	}
-	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
+	if c.ctx != nil {
+		stopCancel := context.AfterFunc(c.ctx, cancel)
+		defer stopCancel()
+	}
 
 	clearanceMachZ := p.WCSOrigin[2] + p.TLO + p.Spec.ClearanceZMM
 	probeTravelZ := -(p.Spec.ClearanceZMM + p.Spec.SearchDepthMM)

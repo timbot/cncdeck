@@ -26,6 +26,8 @@ General, portable engineering rules, safety checks, Digital Twin pre-flight gate
 
 - **Query the live tool library first (including `notes`):** Always inspect `cncdeck://tool-library` (and confirm physically with the operator before cutting) for each cutter's actual diameter, flute count, flute length (LOC), **stickout below the depth collar / collet nut**, and **material rating** in `notes`. Never assign a wood/plastic-only cutter (for example, a long-reach acrylic/wood spiral-O bit) to 6061 aluminum just because its flute length looks convenient.
 - **Collar-limited stickout:** Many `1/8"` carbide tools have press-fit depth collars (~`18–19 mm` below collar). Always verify max cutting depth against stickout below the collar (relative to both raw stock `Z = 0` and faced top), leaving `≥ 1.0 mm` safety margin above the collar.
+- **Stepped-shank (`shank_d > flute_d`) & flute-length (LOC) hard rule:** Whenever a cutter's shank diameter exceeds its flute diameter (e.g., `1/16"`, `5/64"` stub `SER 03S`, `3/32"`, `#40`, or single-form threadmills on a `1/8"` shank), **always populate `shank_diameter_mm` in CNCdeck's tool library** (so CutSim, `review_job`, and the Adversarial Gauntlet enforce `shank_stock_overlap` above `Z_cut + flute_length_mm`) and **never rely on `stickout_mm` alone**. Even with `shank_diameter_mm` set, before cutting deeper than **`flute_length_mm - 0.5 mm`** near any vertical wall, boss, or un-cleared rest-stock bridge, explicitly verify:
+  - `wall_clearance ≥ (shank_d / 2) + prior_op_stock_to_leave + 0.30 mm` (accounting for the conical flute-to-shank taper transition and any `0.05–0.15 mm` stock left by prior roughing ops — not just nominal CAD!). If clearance fails, switch to a full-diameter cutter whose `LOC > cut_depth` (e.g., `T1` `1/8"` `12 mm` LOC) or add a local CAD wall relief.
 - **Verify tool identity via collared TLO:** Lookalike tool tubes (e.g., `1/8"` vs. `1/16"` ball nose) are easy to swap by accident; collared tools repeat TLO within ~`0.01 mm`, so an unexpected TLO shift immediately flags a wrong cutter or unseated collar.
 
 ---
@@ -39,8 +41,8 @@ Never run an unpecked tight helical bore deep into aluminum without flood/air-bl
    - Compute `ramp_deg = atan(pitch_per_rev / (2 · π · R_orbit))`.
    - Keep `ramp_deg ≤ 3–5°` in 6061 aluminum (a `0.10 mm` pitch on a `0.0625 mm` orbit is a **14.3°** plunge).
 3. **Mandatory chip-clearing peck retracts:** Whenever blind hole depth exceeds **`2 × D_tool`**, retract fully above `Z = 0` (`Z = +2.0 mm`) every **`1.5–2.0 mm`** so the shop vacuum evacuates chips from the bore.
-4. **Carbide peck drilling:** Use `0.75 mm` full chip-clearing retracts above the faced top. Watch RPM droop at lower speeds (`~7,000 RPM` has less closed-loop torque reserve than `10–12k RPM`); keep plunge feed conservative (`~F80–F100`) or step up RPM slightly if droop exceeds ~`7%`.
-5. **Preflight check:** Run `simulate_cut` and `run_adversarial_gauntlet` and confirm **`warning_counts["steep_tight_helix"] == 0`**.
+4. **Carbide peck drilling:** Always explicitly set **`cycle: "deep"`** (full `G83`-style chip-clearing retracts above the faced top — never leave CamCraft's `cycle: "auto"`, which may pick partial `G73` chip-break retracts!) with `0.75 mm` pecks. Watch RPM droop at lower speeds (`~7,000 RPM` has less closed-loop torque reserve than `10–12k RPM`); keep plunge feed conservative (`~F70–F90`) or step up RPM slightly if droop exceeds ~`7%`.
+5. **Preflight check:** Run `simulate_cut` and `run_adversarial_gauntlet` and confirm **`warning_counts["steep_tight_helix"] == 0`** and **`warning_counts["deep_drill_no_full_retract"] == 0`**.
 
 ---
 
@@ -53,15 +55,24 @@ Never run an unpecked tight helical bore deep into aluminum without flood/air-bl
 - **Scallop target:** Keep surface step **`ds ≤ 0.075–0.080 mm`** on a `1/8"` (`R = 1.5875 mm`) ball nose → theoretical cusp height `ds² / (8 · R) ≤ 0.45–0.50 µm` (mirror-smooth to fingertip).
 - **Analytic arcs:** Emit true **`G2`/`G3`** circular arcs on spherical/cylindrical slices (zero polygon faceting, zero Smoothieware lookahead stutter) and choose RPM via `predict_stability_lobes`.
 
-### Curved-Rim & Perimeter Chamfers
+### Curved-Rim, Perimeter & Bore Chamfers / Edge Breaks
 - Whenever a 3D curved relief (such as a finger-grip hemisphere) intersects a flat top face, sweep a matching **`0.45–0.60 mm` × 45°** circular arc chamfer along the intersection curve, starting and ending cleanly outside the finished wall so it blends seamlessly into the perimeter chamfer.
 - Verify exact finished wall coordinates from the outer finish pass before placing chamfer entry/exit points.
+- **Break interior bore edges too:** On counterbored screw holes, chamfer/break **both** the outer counterbore rim (`0.25 mm`) **and** the inner through-bore entry/exit edges (`0.15–0.20 mm` light edge break) whenever reachable, so fastener holes have zero sharp burrs.
 
 ### Crisp Burr-Free Engraving + Top Face Sheen
 - A `30°` V-bit always pushes a tiny `~0.03–0.05 mm` raised micro-burr lip along aluminum lettering.
 - **Two-step finish:**
   1. Engrave **`0.30 mm`** deep with a fine `30°` metal engraving V-bit — inspect the posted `.nc` to verify every text group emitted cutting moves.
   2. Follow with a **`0.05 mm` (`2 thou`) single-direction climb skim-face** using a sharp single-flute aluminum flat endmill (lifting `1.0 mm` on return moves). This slices off 100% of the engraving burr, leaves `0.25 mm` crisp lettering, and gives the top face a uniform parallel machined sheen.
+
+### Flat Datum, Mating-Plane & Post-Roughing Skim Finishing (Op 1 AND Op 2)
+- **Never trust a single bidirectional `Face` pass on raw saw-cut stock for a finished mating, datum, or cosmetic face:** Saw-cut blanks vary in thickness across their footprint, bidirectional `Face` alternates climb/conventional passes (leaving palpable `~0.02–0.04 mm` step stripes), and hogging out a large interior cavity relieves internal 6061-T6 billet stress and subtly bows thin remaining perimeter walls.
+- **Standard two-phase surfacing sequence (both Op 1 split planes and Op 2 exterior decks):**
+  1. **Rough-flatten (`Face`):** Face raw saw-cut stock down to **`+0.04–0.05 mm` proud** of final datum/surface Z (`floor_stock: 0.04–0.05`).
+  2. **Heavy roughing first:** Run deep cavity/pocket roughing (`3D Pocket` / `2D Pocket`) while the roughing tool is loaded so internal stress relief occurs *before* the final plane is established.
+  3. **Post-roughing climb-only finish skim (`2D Offset`):** Finish the flat mating rim, datum deck, thermal pedestal, or outer face with a single-level **`0.04–0.05 mm` climb-only `2D Offset`** (`pass_start: "outside"`, `links.pass: "keep_down"`, `blend_turns: true`, `1.8–2.0 mm` stepover, `S12500 F450–480` on a `1/4"` 1F endmill).
+  4. **Verify single Z-level in posted G-code:** In CamCraft `2D Offset`, setting `top_z` slightly above `bottom_z` (instead of `top_of_stock` with `stepdown > top_z - bottom_z`) can emit a redundant air-cut pass at `top_z`. Always check the posted `.nc` to confirm only **one** cutting Z level is emitted.
 
 ### Wet Mirror Facing (Single-Flute Aluminum Endmills)
 - **Wide unidirectional climb stepover (`~65–70% D`):** Use `4.0–4.5 mm` stepover for a `1/4"` (`6.35 mm`) single-flute endmill and always cut in the same climb direction, lifting **`Z +1.0 mm`** on every return stroke. Avoid ultra-tight `0.5 mm` stepovers that drag the trailing edge across the finished surface 12× and leave scuff lines.
@@ -115,6 +126,7 @@ Before running any new or modified aluminum program on the mill, run these CNCde
 
 1. **RPM Stability Lobes (`predict_stability_lobes`):** Query each cutter's stable RPM pockets against the machine's calibrated structural modes before posting CAM (or let Pareto tune `S` words automatically). Never command `> 13,000 RPM` on Carvera Air (firmware clamps at `13,000 RPM`).
 2. **CutSim + Preflight Review (`simulate_cut` + `review_job`):** Confirm `0` blockers and `0` `steep_tight_helix` / `holder_stock_overlap` / `rapid_into_uncut_stock` / `rapid_skims_stock` / `through_cut_into_parallels` / `threadmill_excessive_radial_step` / `threadmill_flat_leadin` / `spindle_rpm_exceeds_limit` warnings.
+   - **Mandatory simulated rest-stock vs. CAD check (before posting/cutting):** In CamCraft, run **`render_stock`** (plus inspect every `3D Pocket` `"skipped levels / narrow"` note) and/or run CNCdeck `simulate_cut` with `target_model_id` CAD diff to verify that no un-finished `stock_to_leave`, oversized bosses/pins, narrow port-divider webs, or un-cleared boss-to-wall bridges remain anywhere on mating or functional surfaces. Never leave a roughing `stock_to_leave` pass without a verified follow-up finish pass (or an explicit sign-off that `0.05 mm` skin is acceptable on non-mating faces).
 3. **Adversarial Gauntlet (`run_adversarial_gauntlet`):** Stress-test all 7 real-shop perturbations (nominal baseline, `+0.40 mm` saw-cut tall stock, `0.35°` skewed stock, `+0.05 mm` cutter runout, `-0.25 mm` proud-collar TLO, `+25%` chip-packing helix load, and mid-job Restart-from-Line safety). Address any critical failures before cutting.
 4. **Virtual FAI (`run_virtual_fai`):** For critical bores, bosses, walls, or overall heights (especially Op 2 flips), pass the feature list and tolerances to verify predicted 95% CI, Cpk, and dominant error contributor (deflection, thermal drift, or probe/TLO stackup) before cutting metal.
 5. **Pareto Optimization (`optimize_pareto_gcode`):** Compare the 4 Pareto candidates (`Fastest Safe`, `Balanced`, `Mirror Quiet`, `Chatter Tuned`) and persist the chosen candidate with `save_program`.

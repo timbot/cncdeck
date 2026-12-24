@@ -94,8 +94,48 @@ function estimateJobMetrics(job, line, percent, elapsedSec) {
   }
   const remainingLines = totalLines > 0 && cleanLine != null ? Math.max(0, totalLines - cleanLine) : null;
 
+  const schedule = Array.isArray(job?.tool_schedule) ? job.tool_schedule : [];
+  let curIdx = -1;
+  if (cleanLine != null && schedule.length > 0) {
+    for (let i = 0; i < schedule.length; i++) {
+      if (cleanLine <= schedule[i].end_line) {
+        curIdx = i;
+        break;
+      }
+    }
+  }
+
+  // When a timed tool_schedule is available, derive both total remaining time
+  // and next-tool ETA from the same segment-aware model and pace scale so
+  // nextTool.seconds can never exceed remSec.
+  let segModelRem = null;
+  let curSegRem = null;
+  let segModelTotal = 0;
+  const hasTimedSchedule = curIdx >= 0 && schedule.every((s) => Number.isFinite(s?.estimated_seconds) && s.estimated_seconds > 0);
+  if (hasTimedSchedule) {
+    for (const seg of schedule) segModelTotal += seg.estimated_seconds;
+    const curSeg = schedule[curIdx];
+    const segSpan = Math.max(1, (curSeg.end_line || 0) - (curSeg.start_line || 0));
+    const fracLeft = Math.max(0, Math.min(1, ((curSeg.end_line || 0) - cleanLine) / segSpan));
+    curSegRem = curSeg.estimated_seconds * fracLeft;
+    let futureSec = 0;
+    for (let i = curIdx + 1; i < schedule.length; i++) {
+      futureSec += schedule[i].estimated_seconds;
+    }
+    segModelRem = curSegRem + futureSec;
+  }
+
   let remSec = null;
-  if (estTotalSec > 0 && Number.isFinite(elapsedSec) && elapsedSec > 0) {
+  let paceScale = 1;
+  if (segModelRem != null && segModelTotal > 0) {
+    const modelDone = Math.max(0, segModelTotal - segModelRem);
+    if (Number.isFinite(elapsedSec) && elapsedSec > 0 && modelDone > 10 && Number.isFinite(percent) && percent >= 3) {
+      const observedScale = Math.max(0.25, Math.min(4, elapsedSec / modelDone));
+      const weight = Math.min(0.85, percent / 25);
+      paceScale = observedScale * weight + (1 - weight);
+    }
+    remSec = segModelRem * paceScale;
+  } else if (estTotalSec > 0 && Number.isFinite(elapsedSec) && elapsedSec > 0) {
     if (Number.isFinite(percent) && percent >= 3) {
       const rateRem = elapsedSec * (100 - percent) / percent;
       const modelRem = Math.max(0, estTotalSec * (1 - percent / 100));
@@ -112,33 +152,23 @@ function estimateJobMetrics(job, line, percent, elapsedSec) {
   }
 
   let nextTool = null;
-  const schedule = Array.isArray(job?.tool_schedule) ? job.tool_schedule : [];
-  if (cleanLine != null && schedule.length > 1) {
-    let curIdx = -1;
-    for (let i = 0; i < schedule.length; i++) {
-      if (cleanLine <= schedule[i].end_line) {
-        curIdx = i;
-        break;
-      }
+  if (curIdx >= 0 && curIdx + 1 < schedule.length) {
+    const nextSeg = schedule[curIdx + 1];
+    let nextToolSec = null;
+    if (curSegRem != null) {
+      nextToolSec = curSegRem * paceScale;
+    } else if (remSec != null && remainingLines != null && remainingLines > 0) {
+      const linesToNext = Math.max(0, (nextSeg.start_line || 0) - cleanLine);
+      nextToolSec = remSec * Math.min(1, linesToNext / remainingLines);
     }
-    if (curIdx >= 0 && curIdx + 1 < schedule.length) {
-      const curSeg = schedule[curIdx];
-      const nextSeg = schedule[curIdx + 1];
-      let nextToolSec = null;
-      const segSpan = Math.max(1, (curSeg.end_line || 0) - (curSeg.start_line || 0));
-      const fracLeft = Math.max(0, Math.min(1, ((curSeg.end_line || 0) - cleanLine) / segSpan));
-      if (Number.isFinite(curSeg.estimated_seconds) && curSeg.estimated_seconds > 0) {
-        nextToolSec = curSeg.estimated_seconds * fracLeft;
-      } else if (remSec != null && remainingLines != null && remainingLines > 0) {
-        const linesToNext = Math.max(0, (nextSeg.start_line || 0) - cleanLine);
-        nextToolSec = remSec * Math.min(1, linesToNext / remainingLines);
-      }
-      nextTool = {
-        tool: nextSeg.tool,
-        startLine: nextSeg.start_line,
-        seconds: nextToolSec,
-      };
+    if (nextToolSec != null && remSec != null) {
+      nextToolSec = Math.min(nextToolSec, remSec);
     }
+    nextTool = {
+      tool: nextSeg.tool,
+      startLine: nextSeg.start_line,
+      seconds: nextToolSec,
+    };
   }
   return { cleanLine, totalLines, remainingLines, elapsedSec, remSec, nextTool };
 }

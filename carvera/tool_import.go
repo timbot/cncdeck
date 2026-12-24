@@ -704,11 +704,16 @@ func parseCamCraftToolsJSON(raw []byte) (parsedToolBatch, error) {
 			pitchMM = 0
 		}
 
+		shankD := roundToolDim(def.ShankD * scale)
+		if shankD <= 0 || math.Abs(shankD-diameter) < 1e-4 {
+			shankD = 0
+		}
 		batch.tools = append(batch.tools, ToolDefinition{
 			Number:           entry.Number,
 			Name:             cleanName,
 			Kind:             kind,
 			DiameterMM:       diameter,
+			ShankDiameterMM:  shankD,
 			FluteLengthMM:    fluteLen,
 			StickoutMM:       stickout,
 			Flutes:           def.Flutes,

@@ -422,6 +422,10 @@ func buildCamCraftTools(tools []ToolDefinition, stockMaterial string, profile *M
 			toolMat = "carbide"
 		}
 
+		shankD := t.ShankDiameterMM
+		if shankD <= 0 {
+			shankD = t.DiameterMM
+		}
 		entries = append(entries, camCraftToolEntry{
 			Name:   formatCamCraftToolName(t.Number, t.Name),
 			Number: t.Number,
@@ -433,7 +437,7 @@ func buildCamCraftTools(tools []ToolDefinition, stockMaterial string, profile *M
 				CornerR:       t.CornerRadiusMM,
 				HolderD:       t.HolderDiameterMM,
 				HolderLen:     t.HolderLengthMM,
-				ShankD:        t.DiameterMM,
+				ShankD:        shankD,
 				ShankLen:      math.Round(shankLen*1e6) / 1e6,
 				Pitch:         pitch,
 				TipAngle:      tipAngle,

@@ -1337,6 +1337,188 @@ func TestSimulateCutDetectsThreadmillRadialOverloadFlatLeadInAndRPMLimit(t *test
 	}
 }
 
+func TestSimulateCutSteppedShankStockOverlap(t *testing.T) {
+	setup := Default()
+	setup.Vises = nil
+	setup.Stock.Size = Vec3{40, 40, 20}
+	setup.Stock.Pose = Pose{Position: Vec3{100, 100, 20}}
+	setup.WorkOrigin = Pose{Position: Vec3{100, 100, 40}}
+
+	// SER 03S 5/64" stub endmill: 1.9844 mm flute, 4.76 mm LOC, 1/8" (3.175 mm) shank.
+	stubT3 := CutTool{
+		Number:          3,
+		Kind:            "endmill",
+		DiameterMM:      1.9844,
+		ShankDiameterMM: 3.175,
+		FluteLengthMM:   4.76,
+		StickoutMM:      19.0,
+		Flutes:          2,
+		ToolMaterial:    "carbide",
+	}
+	// Stepping down 0.5 mm/pass to Z=-6.0 mm keeps per-move DOC <= 0.5 mm (< 4.76 mm LOC),
+	// but the wider 3.175 mm shank at Z = -6.0 + 4.76 = -1.24 mm slams 1.24 mm into the uncut Z=0 wall.
+	deepProg := strings.Join([]string{
+		"G21 G90 G17 G54",
+		"S12000 M3",
+		"G0 Z10",
+		"G0 X0 Y0",
+		"G1 Z-1.0 F120",
+		"G1 X5 Y0 F300",
+		"G1 Z-2.0 F120",
+		"G1 X0 Y0 F300",
+		"G1 Z-3.5 F120",
+		"G1 X5 Y0 F300",
+		"G1 Z-5.0 F120",
+		"G1 X0 Y0 F300",
+		"G1 Z-6.0 F120",
+		"G1 X5 Y0 F300",
+		"G0 Z10",
+		"M5",
+		"M30",
+	}, "\n")
+	resDeep, err := SimulateCut(setup, []byte(deepProg), CutSimOptions{ResolutionMM: 0.25, Material: "aluminum_6061", DefaultTool: stubT3})
+	if err != nil {
+		t.Fatalf("SimulateCut(deepProg): %v", err)
+	}
+	if resDeep.WarningCounts["shank_stock_overlap"] == 0 {
+		t.Fatalf("expected shank_stock_overlap for 5/64\" stub endmill with 1/8\" shank at Z=-6.0 mm (LOC 4.76 mm), got counts=%v", resDeep.WarningCounts)
+	}
+
+	// Same stub tool staying within LOC (Z=-4.0 mm -> shank base at +0.76 mm above stock) must have 0 shank warnings.
+	shallowProg := strings.Join([]string{
+		"G21 G90 G17 G54",
+		"S12000 M3",
+		"G0 Z10",
+		"G0 X0 Y0",
+		"G1 Z-2.0 F120",
+		"G1 X5 Y0 F300",
+		"G1 Z-4.0 F120",
+		"G1 X0 Y0 F300",
+		"G0 Z10",
+		"M5",
+		"M30",
+	}, "\n")
+	resShallow, err := SimulateCut(setup, []byte(shallowProg), CutSimOptions{ResolutionMM: 0.25, Material: "aluminum_6061", DefaultTool: stubT3})
+	if err != nil {
+		t.Fatalf("SimulateCut(shallowProg): %v", err)
+	}
+	if resShallow.WarningCounts["shank_stock_overlap"] != 0 {
+		t.Fatalf("expected 0 shank_stock_overlap within LOC (Z=-4.0 mm), got %v", resShallow.WarningCounts)
+	}
+
+	// Straight-shank T1 (3.175 mm flute = 3.175 mm shank, 12 mm LOC) on the same Z=-6.0 mm cut must have 0 shank warnings.
+	straightT1 := CutTool{
+		Number:          1,
+		Kind:            "endmill",
+		DiameterMM:      3.175,
+		ShankDiameterMM: 3.175,
+		FluteLengthMM:   12.0,
+		StickoutMM:      18.0,
+		Flutes:          1,
+		ToolMaterial:    "carbide",
+	}
+	resT1, err := SimulateCut(setup, []byte(deepProg), CutSimOptions{ResolutionMM: 0.25, Material: "aluminum_6061", DefaultTool: straightT1})
+	if err != nil {
+		t.Fatalf("SimulateCut(straightT1): %v", err)
+	}
+	if resT1.WarningCounts["shank_stock_overlap"] != 0 {
+		t.Fatalf("expected 0 shank_stock_overlap for straight-shank T1, got %v", resT1.WarningCounts)
+	}
+}
+
+func TestSimulateCutDeepDrillNoFullRetract(t *testing.T) {
+	setup := Default()
+	setup.Vises = nil
+	setup.Stock.Size = Vec3{40, 40, 20}
+	setup.Stock.Pose = Pose{Position: Vec3{100, 80, 30}}
+	setup.WorkOrigin = Pose{Position: Vec3{100, 80, 50}}
+
+	drillT40 := CutTool{
+		Number:          40,
+		Kind:            "drill",
+		DiameterMM:      2.489,
+		ShankDiameterMM: 3.175,
+		FluteLengthMM:   12.19,
+		StickoutMM:      19.0,
+		Flutes:          2,
+		TipAngleDeg:     118,
+		ToolMaterial:    "carbide",
+	}
+
+	// 1. G73-style partial chip-break retracts (1.0 mm up, never clearing hole entry Z=0)
+	// down to Z=-9.0 mm (3.6xD) must trigger deep_drill_no_full_retract.
+	var g73Lines []string
+	g73Lines = append(g73Lines, "G21 G90 G17 G54", "S8500 M3", "G0 Z10", "G0 X0 Y0", "G0 Z1.5")
+	for d := 0.75; d <= 9.01; d += 0.75 {
+		g73Lines = append(g73Lines, fmt.Sprintf("G1 Z-%.2f F70", d))
+		retract := -d + 1.0
+		if retract > 1.5 {
+			retract = 1.5
+		}
+		g73Lines = append(g73Lines, fmt.Sprintf("G0 Z%.2f", retract))
+	}
+	g73Lines = append(g73Lines, "G0 Z10", "M5", "M30")
+	resG73, err := SimulateCut(setup, []byte(strings.Join(g73Lines, "\n")), CutSimOptions{
+		ResolutionMM: 0.25,
+		Material:     "aluminum_6061",
+		DefaultTool:  drillT40,
+	})
+	if err != nil {
+		t.Fatalf("SimulateCut(g73): %v", err)
+	}
+	if resG73.WarningCounts["deep_drill_no_full_retract"] == 0 {
+		t.Fatalf("expected deep_drill_no_full_retract for G73 partial retracts to Z=-9 mm, got counts=%v", resG73.WarningCounts)
+	}
+
+	// 2. Single unpecked plunge to Z=-9.0 mm must also trigger deep_drill_no_full_retract.
+	unpecked := "G21 G90 G17 G54\nS8500 M3\nG0 Z10\nG0 X0 Y0\nG0 Z1.5\nG1 Z-9.0 F70\nG0 Z10\nM5\nM30\n"
+	resUnpecked, err := SimulateCut(setup, []byte(unpecked), CutSimOptions{
+		ResolutionMM: 0.25,
+		Material:     "aluminum_6061",
+		DefaultTool:  drillT40,
+	})
+	if err != nil {
+		t.Fatalf("SimulateCut(unpecked): %v", err)
+	}
+	if resUnpecked.WarningCounts["deep_drill_no_full_retract"] == 0 {
+		t.Fatalf("expected deep_drill_no_full_retract for unpecked Z=-9 mm plunge, got counts=%v", resUnpecked.WarningCounts)
+	}
+
+	// 3. G83-style full chip-clearing retracts to Z=+1.5 every 0.75 mm must pass with 0 warnings.
+	var g83Lines []string
+	g83Lines = append(g83Lines, "G21 G90 G17 G54", "S8500 M3", "G0 Z10", "G0 X0 Y0", "G0 Z1.5")
+	for d := 0.75; d <= 9.01; d += 0.75 {
+		g83Lines = append(g83Lines, fmt.Sprintf("G1 Z-%.2f F70", d))
+		g83Lines = append(g83Lines, "G0 Z1.5")
+	}
+	g83Lines = append(g83Lines, "G0 Z10", "M5", "M30")
+	resG83, err := SimulateCut(setup, []byte(strings.Join(g83Lines, "\n")), CutSimOptions{
+		ResolutionMM: 0.25,
+		Material:     "aluminum_6061",
+		DefaultTool:  drillT40,
+	})
+	if err != nil {
+		t.Fatalf("SimulateCut(g83): %v", err)
+	}
+	if resG83.WarningCounts["deep_drill_no_full_retract"] != 0 {
+		t.Fatalf("expected 0 deep_drill_no_full_retract with full Z+1.5 retracts, got %v", resG83.WarningCounts)
+	}
+
+	// 4. Shallow hole (Z=-4.0 mm < 2xD = 4.98 mm) must pass cleanly without pecks.
+	shallow := "G21 G90 G17 G54\nS8500 M3\nG0 Z10\nG0 X0 Y0\nG0 Z1.5\nG1 Z-4.0 F70\nG0 Z10\nM5\nM30\n"
+	resShallow, err := SimulateCut(setup, []byte(shallow), CutSimOptions{
+		ResolutionMM: 0.25,
+		Material:     "aluminum_6061",
+		DefaultTool:  drillT40,
+	})
+	if err != nil {
+		t.Fatalf("SimulateCut(shallow): %v", err)
+	}
+	if resShallow.WarningCounts["deep_drill_no_full_retract"] != 0 {
+		t.Fatalf("expected 0 deep_drill_no_full_retract for shallow 4 mm hole, got %v", resShallow.WarningCounts)
+	}
+}
+
 
 
 

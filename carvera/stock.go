@@ -427,7 +427,10 @@ func (c *Controller) MeasureStock(ctx context.Context, id string, confirmed bool
 	if err != nil {
 		return Record{}, err
 	}
-	run, cancel := context.WithTimeout(ctx, 12*time.Minute)
+	if err := ctx.Err(); err != nil {
+		return c.finishMachiningRecord(rec, err, m)
+	}
+	run, cancel := context.WithTimeout(context.WithoutCancel(ctx), 12*time.Minute)
 	defer cancel()
 	if c.ctx != nil {
 		stopCancel := context.AfterFunc(c.ctx, cancel)

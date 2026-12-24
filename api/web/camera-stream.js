@@ -242,6 +242,7 @@ export function createCameraPiPController({
   let pendingFrame = null;
   let frameTimes = [];
   let lastFrameAt = 0;
+  let streamStartedAt = 0;
   let hasDrawnFrame = false;
   let freshnessTimer = null;
   let dragState = null;
@@ -342,7 +343,7 @@ export function createCameraPiPController({
 
   function updateFPSReadout() {
     if (!fpsEl) return;
-    const now = performance.now();
+    const now = Date.now();
     const cutoff = now - 2000;
     while (frameTimes.length && frameTimes[0] < cutoff) {
       frameTimes.shift();
@@ -378,11 +379,21 @@ export function createCameraPiPController({
   function startFreshnessTimer() {
     stopFreshnessTimer();
     freshnessTimer = setInterval(() => {
-      if (!open || !streamHandle || !hasDrawnFrame || !lastFrameAt) return;
-      if (performance.now() - lastFrameAt > STALL_AFTER_MS && health === 'live') {
-        setHealth('stalled');
-        if (fpsEl) fpsEl.textContent = 'Stalled';
-        setStatusText('Camera stream stalled — waiting for frames…', { isError: true, compactBanner: true });
+      if (!open || !streamHandle || document.hidden) return;
+      const now = Date.now();
+      if (hasDrawnFrame && lastFrameAt) {
+        const age = now - lastFrameAt;
+        if (age > STALL_AFTER_MS * 2) {
+          reconnectIfOpen();
+          return;
+        }
+        if (age > STALL_AFTER_MS && health === 'live') {
+          setHealth('stalled');
+          if (fpsEl) fpsEl.textContent = 'Stalled';
+          setStatusText('Camera stream stalled — reconnecting…', { isError: true, compactBanner: true });
+        }
+      } else if (!hasDrawnFrame && streamStartedAt && now - streamStartedAt > 12000) {
+        reconnectIfOpen();
       }
     }, 2000);
   }
@@ -437,7 +448,7 @@ export function createCameraPiPController({
           }
         }
         hasDrawnFrame = true;
-        lastFrameAt = performance.now();
+        lastFrameAt = Date.now();
         frameTimes.push(lastFrameAt);
         setHealth('live');
         setStatusText('');
@@ -460,7 +471,14 @@ export function createCameraPiPController({
     pendingFrame = null;
     frameTimes = [];
     lastFrameAt = 0;
+    streamStartedAt = 0;
     if (!open) setHealth('idle');
+  }
+
+  function reconnectIfOpen() {
+    if (!open || !available || document.hidden) return;
+    stopStream();
+    syncStream();
   }
 
   function syncStream() {
@@ -472,6 +490,7 @@ export function createCameraPiPController({
     if (streamHandle) return;
     hasDrawnFrame = false;
     lastFrameAt = 0;
+    streamStartedAt = Date.now();
     setHealth('connecting');
     setStatusText('Connecting to live camera…');
     if (fpsEl) fpsEl.textContent = 'Connecting…';
@@ -640,6 +659,12 @@ export function createCameraPiPController({
   document.addEventListener('visibilitychange', () => {
     syncStream();
   });
+  window.addEventListener('online', () => {
+    reconnectIfOpen();
+  });
+  window.addEventListener('pageshow', () => {
+    syncStream();
+  });
   window.addEventListener('resize', () => {
     if (open) applyPosition(true);
   });
@@ -657,6 +682,7 @@ export function createCameraPiPController({
     cycleSize,
     resetPosition,
     updateHud,
+    reconnectIfOpen,
     isOpen: () => open,
   };
 }

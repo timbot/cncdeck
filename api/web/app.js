@@ -2169,11 +2169,13 @@ document.addEventListener('submit',event=>{
     const pitchMM=Number(data.get('pitch_mm')||0);
     const pitchMinMM=Number(data.get('pitch_min_mm')||0);
     const tipAngleDeg=Number(data.get('tip_angle_deg')||0);
+    const shankDiaMM=Number(data.get('shank_diameter_mm')||0);
     const payload={
       number,
       name:String(data.get('name')||'').trim(),
       kind:String(data.get('kind')||'endmill'),
       diameter_mm:Number(data.get('diameter_mm')),
+      shank_diameter_mm:Number.isFinite(shankDiaMM)&&shankDiaMM>0?shankDiaMM:0,
       flute_length_mm:Number(data.get('flute_length_mm')),
       stickout_mm:Number(data.get('stickout_mm')),
       flutes:Number(data.get('flutes')),
@@ -3278,6 +3280,12 @@ window.addEventListener('hashchange',()=>{if(state.followNavigating){state.follo
 $('#login-form').addEventListener('submit',async event=>{event.preventDefault();state.token=$('#token').value;$('#token').value='';clearMessages();try{await connect();}catch(e){showError(e);}});
 $('#lock').addEventListener('click',()=>{state.status=null;state.readiness=null;state.tools=null;state.profile=null;showLogin();});
 
+function restartEvents() {
+  eventsAbort?.abort();
+  if (!state.authenticated) { eventsAbort = null; return; }
+  eventsAbort = new AbortController();
+  followEvents(eventsAbort.signal);
+}
 async function connect() {
   state.status=await api('/status');state.authenticated=true;state.offline=false;state.initialLoadDone=true;$('#login').hidden=true;$('#content').hidden=false;$('#lock').hidden=!authRequired;
   await Promise.all([
@@ -3286,17 +3294,28 @@ async function connect() {
     api('/jobs').then(j=>{if(Array.isArray(j))state.jobs=j;}).catch(()=>{}),
     readMachine(true).catch(()=>{}),
   ]);
-  render();await loadPage();refreshAgentOverview();eventsAbort?.abort();eventsAbort=new AbortController();followEvents(eventsAbort.signal);addEvent('Connected to the CNCdeck daemon.');
+  render();await loadPage();refreshAgentOverview();restartEvents();addEvent('Connected to the CNCdeck daemon.');
 }
 async function followEvents(signal) {
+  const SSE_SILENCE_MS = 30000; // Server sends : heartbeat every 10 s; 30 s silence means zombie socket (e.g. laptop sleep).
   while(!signal.aborted && state.authenticated) {
+    const reqAbort = new AbortController();
+    const onOuterAbort = () => reqAbort.abort();
+    signal.addEventListener('abort', onOuterAbort, { once: true });
+    let silenceTimer = null;
+    const armSilenceWatchdog = () => {
+      if (silenceTimer) clearTimeout(silenceTimer);
+      silenceTimer = setTimeout(() => { reqAbort.abort(); }, SSE_SILENCE_MS);
+    };
     try {
-      const res=await fetch('/events',{headers:{...headers(),...(lastEventID?{'Last-Event-ID':lastEventID}:{})},credentials:'omit',redirect:'error',signal});
+      armSilenceWatchdog();
+      const res=await fetch('/events',{headers:{...headers(),...(lastEventID?{'Last-Event-ID':lastEventID}:{})},credentials:'omit',redirect:'error',signal:reqAbort.signal});
       if(res.status===401){showLogin();return;}
       if(res.status===409){lastEventID='';addEvent('Event history gap; current status refreshed.');state.status=await api('/status');continue;}
       if(!res.ok)throw new Error('Event stream unavailable');
       const reader=res.body.getReader(), decoder=new TextDecoder();let buffer='';
-      while(!signal.aborted) {
+      while(!signal.aborted && !reqAbort.signal.aborted) {
+        armSilenceWatchdog();
         const {done,value}=await reader.read();if(done)break;buffer+=decoder.decode(value,{stream:true});
         let boundary;while((boundary=buffer.indexOf('\n\n'))>=0){const message=buffer.slice(0,boundary);buffer=buffer.slice(boundary+2);const data=message.split('\n').find(l=>l.startsWith('data: '));if(!data)continue;const e=JSON.parse(data.slice(6));lastEventID=String(e.id);
           if(e.kind==='status'){
@@ -3422,6 +3441,10 @@ async function followEvents(signal) {
         }
       }
     }catch(e){if(signal.aborted)return;}
+    finally {
+      if (silenceTimer) clearTimeout(silenceTimer);
+      signal.removeEventListener('abort', onOuterAbort);
+    }
     await new Promise(resolve=>setTimeout(resolve,2500));
   }
 }
@@ -3460,7 +3483,69 @@ function pendantDisplayState() {
     (state.jobs || []).find(j => isActiveJobState(j.state))?.state,
   ]);
 }
+let lastPollWallAt = Date.now();
+let hiddenSinceAt = 0;
+let lastWakeResumeAt = 0;
+async function resumeAfterWake(reason = 'wake') {
+  const now = Date.now();
+  if (now - lastWakeResumeAt < 1500) return;
+  lastWakeResumeAt = now;
+  lastPollWallAt = now;
+  if (!state.authenticated) {
+    if (!authRequired) {
+      try { await connect(); } catch {}
+    }
+    return;
+  }
+  restartEvents();
+  cameraPiP.reconnectIfOpen?.();
+  syncCameraTimer();
+  try {
+    state.status = await api('/status?refresh=true');
+    state.offline = false;
+    state.initialLoadDone = true;
+    clearMessages();
+    updateLive();
+    refreshAgentOverview();
+    if (!state.busy && !editingFormInsideContent()) {
+      await loadPage();
+    }
+  } catch {
+    state.offline = true;
+    updateLive();
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    hiddenSinceAt = Date.now();
+    syncCameraTimer();
+    return;
+  }
+  const hiddenMs = hiddenSinceAt ? Date.now() - hiddenSinceAt : 0;
+  hiddenSinceAt = 0;
+  if (hiddenMs >= 5000 || !eventsAbort || eventsAbort.signal.aborted || state.offline) {
+    resumeAfterWake('visibility');
+  } else {
+    syncCameraTimer();
+  }
+});
+window.addEventListener('pageshow', event => {
+  if (event.persisted || !eventsAbort || eventsAbort.signal.aborted || state.offline) {
+    resumeAfterWake('pageshow');
+  }
+});
+window.addEventListener('online', () => {
+  resumeAfterWake('online');
+});
 async function poll() {
+  const nowWall = Date.now();
+  const wallGapMs = nowWall - lastPollWallAt;
+  lastPollWallAt = nowWall;
+  if (wallGapMs > 12000 && !document.hidden) {
+    await resumeAfterWake('clock-jump');
+    setTimeout(poll, 2000);
+    return;
+  }
   if(state.authenticated)try{
     const oldMachine=machineDisplayState();
     const oldFiles=state.page==='run'?filesDisplayState():null;

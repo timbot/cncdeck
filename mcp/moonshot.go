@@ -680,14 +680,15 @@ func moonshotCutToolFromLibrary(td carvera.ToolDefinition) (workspace.CutTool, b
 		toolMat = "hss"
 	}
 	return workspace.CutTool{
-		Number:         td.Number,
-		Kind:           kind,
-		DiameterMM:     td.DiameterMM,
-		FluteLengthMM:  td.FluteLengthMM,
-		StickoutMM:     td.StickoutMM,
-		Flutes:         td.Flutes,
-		CornerRadiusMM: td.CornerRadiusMM,
-		TipAngleDeg:    td.TipAngleDeg,
-		ToolMaterial:   toolMat,
+		Number:          td.Number,
+		Kind:            kind,
+		DiameterMM:      td.DiameterMM,
+		ShankDiameterMM: td.ShankDiameterMM,
+		FluteLengthMM:   td.FluteLengthMM,
+		StickoutMM:      td.StickoutMM,
+		Flutes:          td.Flutes,
+		CornerRadiusMM:  td.CornerRadiusMM,
+		TipAngleDeg:     td.TipAngleDeg,
+		ToolMaterial:    toolMat,
 	}, true
 }

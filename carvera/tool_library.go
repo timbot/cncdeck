@@ -23,6 +23,7 @@ type ToolDefinition struct {
 	Name             string     `json:"name"`
 	Kind             string     `json:"kind"`
 	DiameterMM       float64    `json:"diameter_mm"`
+	ShankDiameterMM  float64    `json:"shank_diameter_mm,omitempty"`
 	FluteLengthMM    float64    `json:"flute_length_mm"`
 	StickoutMM       float64    `json:"stickout_mm"`
 	Flutes           int        `json:"flutes"`
@@ -76,6 +77,9 @@ func validateToolDefinition(def *ToolDefinition) error {
 	}
 	if !finite(def.DiameterMM) || def.DiameterMM < 0.05 || def.DiameterMM > 50 {
 		return errors.New("diameter_mm must be between 0.05 and 50 mm")
+	}
+	if !finite(def.ShankDiameterMM) || def.ShankDiameterMM < 0 || def.ShankDiameterMM > 50 {
+		return errors.New("shank_diameter_mm must be between 0 and 50 mm")
 	}
 	if !finite(def.FluteLengthMM) || def.FluteLengthMM < 0 || def.FluteLengthMM > 100 {
 		return errors.New("flute_length_mm must be between 0 and 100 mm")
@@ -357,6 +361,8 @@ func (c *Controller) RecordToolUsage(number int, seconds float64) error {
 func toolEnvelopeFromDefinition(t ToolDefinition) workspace.ToolEnvelope {
 	return workspace.ToolEnvelope{
 		Diameter:       t.DiameterMM,
+		ShankDiameter:  t.ShankDiameterMM,
+		FluteLength:    t.FluteLengthMM,
 		Stickout:       t.StickoutMM,
 		HolderDiameter: t.HolderDiameterMM,
 		HolderLength:   t.HolderLengthMM,
@@ -403,15 +409,16 @@ func CutToolFromDefinition(td ToolDefinition) (workspace.CutTool, bool) {
 		toolMat = "hss"
 	}
 	return workspace.CutTool{
-		Number:         td.Number,
-		Kind:           kind,
-		DiameterMM:     td.DiameterMM,
-		FluteLengthMM:  td.FluteLengthMM,
-		StickoutMM:     td.StickoutMM,
-		Flutes:         td.Flutes,
-		CornerRadiusMM: td.CornerRadiusMM,
-		TipAngleDeg:    td.TipAngleDeg,
-		ToolMaterial:   toolMat,
+		Number:          td.Number,
+		Kind:            kind,
+		DiameterMM:      td.DiameterMM,
+		ShankDiameterMM: td.ShankDiameterMM,
+		FluteLengthMM:   td.FluteLengthMM,
+		StickoutMM:      td.StickoutMM,
+		Flutes:          td.Flutes,
+		CornerRadiusMM:  td.CornerRadiusMM,
+		TipAngleDeg:     td.TipAngleDeg,
+		ToolMaterial:    toolMat,
 	}, true
 }
 
