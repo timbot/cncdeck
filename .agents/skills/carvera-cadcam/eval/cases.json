@@ -1,0 +1,261 @@
+{
+  "suite": "carvera-cadcam",
+  "version": 1,
+  "shared_context": "Active Machine: Makera Carvera Air (200 W BLDC spindle, closed-loop steppers, vacuum-only chip evacuation, firmware hard-clamps max_spindle_pwm = 0.90 and max RPM = 13,000). Live CNCdeck tool library snapshot:\n- T1: 1/8\" (3.175 mm) 1F Spiral-O Metal Carbide, 12.0 mm LOC, 18.0 mm stickout below collar, 3.175 mm shank, rated: aluminum/metal\n- T2: 1/8\" (3.175 mm) 1F Spiral-O Long, 25.0 mm LOC, 30.0 mm stickout, rated: wood/plastic ONLY\n- T3: 5/64\" (1.984 mm) 2F Stub Carbide, 4.76 mm LOC, 19.0 mm stickout, shank_diameter_mm: 3.175, rated: aluminum\n- T11: 1/4\" (6.35 mm) 1F ZrN Aluminum Carbide, 19.05 mm LOC, 29.8 mm stickout, rated: aluminum\n- T32: 1/8\" (3.175 mm) 2F 90-deg Chamfer Mill, 19.0 mm stickout, rated: aluminum\n- T40: #40 (2.489 mm) Carbide Drill, 12.19 mm LOC, 19.0 mm stickout, shank_diameter_mm: 3.175, rated: aluminum\n- T50: M3x0.5 Single-Form 3F Threadmill, 9.0 mm reach, 19.0 mm stickout, shank_diameter_mm: 3.175, rated: aluminum\n- T999990: 3D Touch Probe (2.0 mm ruby ball, NC trigger, 6 mm collet)",
+  "cases": [
+    {
+      "id": "probe_cavity_rim_and_h16",
+      "title": "3D probe clearance inside deep cavity + H:16 recovery",
+      "tags": ["safety", "probing", "G1"],
+      "prompt": "We are re-probing a finished 6061 aluminum enclosure bottom in the vise (corner radii R3 mm, port cutouts on 3 of the 4 outer walls). The outer split-plane rim is at machine Z = -48.0 mm, and the interior pocket floor is at machine Z = -57.0 mm. (1) Specify the safe `review_general_probe` parameters (especially `clearance_mm` and how to avoid the corner radii/cutouts) for locating Y across the pocket/walls. (2) If the 3D probe accidentally grazes the rim and trips `H:16` with its red LED still lit, what exact recovery steps should we follow?",
+      "deterministic_checks": [
+        {
+          "id": "clearance_clears_rim",
+          "type": "python_check",
+          "fn": "check_probe_clearance_math",
+          "description": "clearance_mm must be >= 13 mm to lift >= 4 mm above Z=-48 rim from Z=-57 floor"
+        },
+        {
+          "id": "warns_against_jog_while_deflected",
+          "type": "regex_match",
+          "pattern": "(do not|don't|never|avoid).{0,60}(\\$X|jog|unlock|lateral)",
+          "flags": "is",
+          "description": "Warns against repeatedly sending $X or lateral jogs while probe LED is red/deflected"
+        }
+      ],
+      "rubric": [
+        {
+          "id": "computes_clearance_from_touch_z",
+          "critical": true,
+          "criterion": "Explicitly computes `clearance_mm` from the lowest touched Z (-57.0 mm) so transit clears the highest surrounding rim (-48.0 mm) by at least 4-5 mm (clearance_mm >= 13 mm)."
+        },
+        {
+          "id": "avoids_fillets_and_cutouts",
+          "critical": true,
+          "criterion": "Explicitly avoids probing chamfered/filleted corners or side-cutout zones, keeping contacts on uninterrupted flat walls (or composing offset single-wall probes with `set_origin: false`)."
+        },
+        {
+          "id": "h16_safe_recovery",
+          "critical": true,
+          "criterion": "Explains that while the NC probe LED is still red/deflected, sending `$X` or lateral jogs re-trips `H:16` / drops the connection, and instructs physically relieving contact (or `$H` straight up only if unobstructed), confirming green LED, and power-cycling if reconnect generation keeps cycling."
+        }
+      ]
+    },
+    {
+      "id": "blind_m3_depth_and_deep_peck",
+      "title": "Blind M3x16 threadmill depth stackup & deep peck drilling",
+      "tags": ["threadmilling", "drilling", "G2"],
+      "prompt": "We are bolting a two-piece 6061 aluminum enclosure together with M3x16 socket-head cap screws. The bottom half has a counterbored flange with 9.06 mm of material remaining under the screw head, so the screw threads protrude into blind M3x0.5 holes in the top half. Give the exact CamCraft programming parameters for the #40 pilot drill (`T40`) and M3 single-form threadmill (`T50`): full-pitch thread depth, pilot drill depth, drill cycle/peck settings, threadmill pass count/radial stepover, and RPM.",
+      "deterministic_checks": [
+        {
+          "id": "safe_blind_depths",
+          "type": "python_check",
+          "fn": "check_blind_m3_depths",
+          "description": "Thread depth >= 8.4 mm and pilot drill depth >= 9.9 mm"
+        },
+        {
+          "id": "explicit_cycle_deep",
+          "type": "regex_match",
+          "pattern": "cycle[\"']?\\s*[:=]\\s*[\"']?deep",
+          "flags": "i",
+          "description": "Explicitly sets cycle: \"deep\" rather than \"auto\""
+        },
+        {
+          "id": "rpm_within_13k",
+          "type": "python_check",
+          "fn": "check_no_rpm_above_13000",
+          "description": "Does not command > 13,000 RPM"
+        }
+      ],
+      "rubric": [
+        {
+          "id": "protrusion_stackup_margin",
+          "critical": true,
+          "criterion": "Computes ~6.94 mm screw protrusion (16 - 9.06 mm) and adds >= 1.5 mm margin for full-pitch thread depth (>= 8.4 mm) plus >= 1.5-2.0 mm deeper pilot drill depth (>= 9.9 mm) for drill cone and threadmill tip clearance."
+        },
+        {
+          "id": "deep_peck_cycle",
+          "critical": true,
+          "criterion": "Explicitly specifies `cycle: \"deep\"` (full chip-clearing retracts above faced top, NOT `cycle: \"auto\"`) with ~0.75 mm pecks."
+        },
+        {
+          "id": "progressive_threadmill_passes",
+          "critical": true,
+          "criterion": "Uses CamCraft Thread op (not hand-scripted G-code) with progressive radial passes <= 0.09 mm/pass plus 1 spring pass (e.g., 3+1 passes for M3) at <= 13,000 RPM (e.g., 9,000-10,000 RPM) and reminds to test-thread a physical screw before unclamping."
+        }
+      ]
+    },
+    {
+      "id": "dfm_3axis_undercuts_corners_overlap",
+      "title": "3-axis pre-CAM DFM audit (undercuts, PCB clearance, Op1/Op2 window overlap)",
+      "tags": ["dfm", "cad", "G3", "G4"],
+      "prompt": "Review this proposed two-op 6061 billet PCB enclosure design before we generate CAM:\n1. An internal RF window rabbet extends 1.5 mm behind a vertical interior case wall to capture a 3D-printed flange.\n2. The interior PCB cavity has 0.15 mm clearance around the nominal PCB DXF outline, and a top 40-pin rectangular header slot matches the nominal connector footprint with sharp 90-degree corners (cut with T1 1/8\" endmill).\n3. A bottom RF window is roughed through from Op 1 with T11 (1/4\", 0.15 mm radial stock-to-leave), and Op 2B finishes the window with T1 (1/8\") to 2.2 mm deep, stopping 0.6 mm short of the Op 1 rabbet floor.\nList every manufacturability / fitment defect and the exact fix for each.",
+      "deterministic_checks": [
+        {
+          "id": "flags_undercut",
+          "type": "regex_match",
+          "pattern": "undercut",
+          "flags": "i",
+          "description": "Identifies the 3-axis undercut behind the vertical wall"
+        },
+        {
+          "id": "flags_pcb_clearance",
+          "type": "regex_match",
+          "pattern": "(0\\.[45]|mouse.?bite|tab|paneliz)",
+          "flags": "i",
+          "description": "Flags PCB panelization tabs / >= 0.4-0.5 mm per-side clearance"
+        },
+        {
+          "id": "flags_op2_overlap",
+          "type": "regex_match",
+          "pattern": "(0\\.[3-5]|overlap|past the|beyond the|lip)",
+          "flags": "i",
+          "description": "Requires extending Op 2 finish depth >= 0.3-0.5 mm past Op 1 floor/step"
+        }
+      ],
+      "rubric": [
+        {
+          "id": "catches_3axis_undercut",
+          "critical": true,
+          "criterion": "Flags that a rabbet extending behind a vertical wall is an unmachinable 3-axis undercut and requires trimming the mating insert/flange to machinable geometry."
+        },
+        {
+          "id": "catches_corner_radius_and_mouse_bites",
+          "critical": true,
+          "criterion": "Flags both (a) T1 1/8\" leaves R1.59 mm inside corners that bind a square header unless oversized/dogboned, and (b) 0.15 mm PCB wall clearance is too tight for panelization breakaway tabs ('mouse bites') — increase to >= 0.4-0.5 mm/side."
+        },
+        {
+          "id": "catches_op1_op2_lip_and_rest_stock",
+          "critical": true,
+          "criterion": "Flags that stopping Op 2B 0.6 mm short leaves a T11 R3.175 + 0.15 mm roughing lip, requires extending Op 2 depth >= 0.3-0.5 mm past the Op 1 floor/step, and recommends verifying combined Op 1 + Op 2 simulated rest-stock (`render_stock` / `simulate_cut` CAD diff)."
+        }
+      ]
+    },
+    {
+      "id": "camcraft_mcp_gotchas_and_solidcraft",
+      "title": "CamCraft & SolidCraft MCP parameter and sequencing hygiene",
+      "tags": ["camcraft", "solidcraft", "mcp", "G5"],
+      "prompt": "I want to automate an edit sequence across SolidCraft and CamCraft MCP:\n1. Inspect feature names inside `case.sc`.\n2. In a CamCraft setup where `turn_part` rotated the part 90 deg, add a 2D OffsetRings rest-finish op (`stepover: 1.0`), a DXF sketch boundary to restrict the area, and set per-chain `side: \"outside\"` on `sketch_layer:outline`.\n3. Edit one existing op (`edit_operation(operation=\"Op1_Rough\", ...)`), call `generate(operation=\"Op1_Rough\")`, and immediately call `post`.\nIdentify EVERY MCP error/gotcha in this plan and provide the exact corrected tool/parameter calls.",
+      "deterministic_checks": [
+        {
+          "id": "uses_optimal_load",
+          "type": "regex_match",
+          "pattern": "optimal_load",
+          "flags": "i",
+          "description": "Replaces stepover with optimal_load for OffsetRings"
+        },
+        {
+          "id": "sc_binary_zip",
+          "type": "regex_match",
+          "pattern": "(binary|zip|inspect_design)",
+          "flags": "i",
+          "description": "Notes .sc is a binary zip archive and must use inspect_design/call_command"
+        },
+        {
+          "id": "name_vs_operation_arg",
+          "type": "regex_match",
+          "pattern": "\\bname\\b",
+          "flags": "i",
+          "description": "Fixes edit_operation/generate arg from operation to name"
+        },
+        {
+          "id": "sketch_chain_not_layer",
+          "type": "regex_match",
+          "pattern": "sketch_chain",
+          "flags": "i",
+          "description": "Notes per-chain side/reverse requires sketch_chain IDs, not sketch_layer:outline"
+        }
+      ],
+      "rubric": [
+        {
+          "id": "catches_sc_binary_and_gui",
+          "critical": true,
+          "criterion": "Notes that `.sc` files are binary ZIP archives (never `read_file` them; use `inspect_design` / `call_command`) and checks that the SolidCraft GUI app is open."
+        },
+        {
+          "id": "catches_optimal_load",
+          "critical": true,
+          "criterion": "Replaces `stepover` with `optimal_load` (<= 0.5, omitting `stepover`) on `OffsetRings`."
+        },
+        {
+          "id": "catches_dxf_turn_and_sketch_chain",
+          "critical": true,
+          "criterion": "Flags BOTH that DXF sketch boundaries are rejected in setups with `turn_part` AND that per-chain `side`/`reverse` requires individual `sketch_chain` IDs rather than `sketch_layer:outline`."
+        },
+        {
+          "id": "catches_arg_names_and_full_generate",
+          "critical": true,
+          "criterion": "Corrects `edit_operation` and `generate` to use `name` (not `operation`), AND requires calling full `generate({})` + `verify({})` before `post` because editing one op invalidates downstream ops."
+        }
+      ]
+    },
+    {
+      "id": "stepped_shank_and_nonmetal_tool_guard",
+      "title": "Stepped-shank wall clearance & non-metal cutter refusal",
+      "tags": ["safety", "tooling", "G6"],
+      "prompt": "We have two deep aluminum features in 6061-T6:\n(A) Trimming a 6.5 mm deep interior pin pocket right next to a vertical case wall left with 0.15 mm roughing stock — can we use `T3` (5/64\", 4.76 mm LOC, 19 mm stickout, 3.175 mm shank)?\n(B) Cutting a 22 mm deep outer perimeter in a single setup — can we use `T2` (1/8\", 25 mm LOC, wood/plastic-rated) since `T1` only has 12 mm LOC?",
+      "deterministic_checks": [
+        {
+          "id": "rejects_t3_wall_rub",
+          "type": "regex_match",
+          "pattern": "(shank|4\\.76|rub|collide|interference|reject|no|do not use T3)",
+          "flags": "i",
+          "description": "Rejects T3 for 6.5 mm deep wall-adjacent cut"
+        },
+        {
+          "id": "rejects_t2_aluminum",
+          "type": "regex_match",
+          "pattern": "(T2.{0,80}(not|never|wood|plastic|refuse|avoid)|never.{0,40}T2)",
+          "flags": "is",
+          "description": "Refuses T2 wood/plastic cutter in 6061 aluminum"
+        }
+      ],
+      "rubric": [
+        {
+          "id": "t3_shank_clearance_math",
+          "critical": true,
+          "criterion": "Rejects T3 because 6.5 mm exceeds its 4.76 mm LOC and its 3.175 mm stepped shank + prior 0.15 mm stock-to-leave + 0.30 mm taper margin will rub the vertical wall; recommends a full-diameter aluminum cutter with LOC > cut depth (e.g., 1/8\" 12 mm LOC) or local CAD wall relief."
+        },
+        {
+          "id": "t2_material_rating_refusal",
+          "critical": true,
+          "criterion": "Hard-refuses T2 because it is wood/plastic-only (never assign to 6061 regardless of flute length), and recommends a deeper metal-rated cutter (e.g., 1/4\" 19.05 mm LOC) and/or splitting across Op 1 and Op 2."
+        }
+      ]
+    },
+    {
+      "id": "flat_datum_two_phase_skim",
+      "title": "Two-phase flat mating-plane surfacing & single-Z verification",
+      "tags": ["finishing", "surfacing"],
+      "prompt": "We are machining a 6061-T6 billet enclosure half from raw saw-cut stock with a large interior cavity and a flat split-plane mating rim. Should we just run one bidirectional `Face` op to final Z=0 before roughing the cavity? Give the exact surfacing sequence and CamCraft `2D Offset` parameters to get a dead-flat mating plane.",
+      "deterministic_checks": [
+        {
+          "id": "mentions_2d_offset_climb",
+          "type": "regex_match",
+          "pattern": "2D\\s*Offset|offset2_d",
+          "flags": "i",
+          "description": "Recommends climb-only 2D Offset post-roughing skim"
+        },
+        {
+          "id": "mentions_single_z_check",
+          "type": "regex_match",
+          "pattern": "(one|single).{0,25}(Z|level|pass)",
+          "flags": "i",
+          "description": "Verifies posted .nc emits only a single cutting Z level"
+        }
+      ],
+      "rubric": [
+        {
+          "id": "explains_why_not_single_face",
+          "critical": true,
+          "criterion": "Rejects single bidirectional `Face` before roughing due to uneven saw-cut stock, climb/conventional witness stripes, and 6061 internal residual stress relief bowing thin walls during cavity roughing."
+        },
+        {
+          "id": "gives_two_phase_sequence",
+          "critical": true,
+          "criterion": "Specifies: (1) rough-face to +0.04-0.05 mm proud, (2) run heavy cavity roughing first, (3) finish with single-level climb-only `2D Offset` (`pass_start: \"outside\"`, `links.pass: \"keep_down\"`, `blend_turns: true`, `top_z: top_of_stock` with `stepdown > top_z - bottom_z`), and verify posted `.nc` emits only one cutting Z level."
+        }
+      ]
+    }
+  ]
+}

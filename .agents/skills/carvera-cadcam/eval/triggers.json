@@ -1,0 +1,87 @@
+{
+  "skill_name": "carvera-cadcam",
+  "distractors": [
+    {
+      "name": "cncdeck-postrun",
+      "description": "Analyze completed CNCdeck machining runs from flight telemetry, vacuum-filtered spindle audio, and acoustic chatter FFT data; calibrate both the physical Machine Twin Fingerprint and per-tool cutting physics; and generate faster, quieter, gauntlet-verified next-run programs."
+    },
+    {
+      "name": "prusalink",
+      "description": "Slice local models with PrusaSlicer and monitor or control a local Prusa 3D printer. Use for STL, OBJ, or 3MF slicing, printer status and ETA, USB files, print control, or checking build plate occupancy."
+    },
+    {
+      "name": "vinyl-cutter",
+      "description": "Prepare cut-ready SVG designs, validate bounds and toolpaths, calibrate blade settings, and send vinyl decal, cardstock, or pen plotting jobs to a Silhouette Cameo."
+    },
+    {
+      "name": "ezmake-oven",
+      "description": "Operate, design thermal profiles for, simulate, analyze runs on, and OTA-update an EZ Make Oven Redux controller for PCB reflow, curing, or filament drying."
+    },
+    {
+      "name": "shop-inventory",
+      "description": "Query, update, and catalog loose electronic components, eval boards, fasteners, T-slot extrusion, and aluminum/metal stock remnants in shop inventory."
+    }
+  ],
+  "prompts": [
+    {
+      "id": "pos_aluminum_enclosure",
+      "prompt": "Let's design a two-piece 6061 aluminum enclosure in SolidCraft and generate CamCraft toolpaths for the Carvera Air",
+      "should_trigger": true
+    },
+    {
+      "id": "pos_op2_flip",
+      "prompt": "How should we order Op 1 and Op 2 and set up our G55 flip datum for this stepped aluminum bracket on the Carvera?",
+      "should_trigger": true
+    },
+    {
+      "id": "pos_threadmill",
+      "prompt": "Program M4 blind threads in 6061 aluminum using CamCraft and verify with the Adversarial Gauntlet",
+      "should_trigger": true
+    },
+    {
+      "id": "pos_ballnose_finish",
+      "prompt": "What scallop stepover and climb strategy should I use for a mirror 3D ball-nose finish in aluminum on the Carvera Air?",
+      "should_trigger": true
+    },
+    {
+      "id": "pos_stickout_check",
+      "prompt": "Can this 5/64\" stub endmill safely reach 7 mm deep next to a vertical wall without shank rub?",
+      "should_trigger": true
+    },
+    {
+      "id": "pos_deep_hole",
+      "prompt": "My helical bore in 6061 stalled the Carvera Air with H:41 — how do I fix the ramp angle and peck retracts?",
+      "should_trigger": true
+    },
+    {
+      "id": "neg_prusa_slice",
+      "prompt": "Slice this 3MF dust cover in Prusament PLA and send it to the Prusa CORE One",
+      "should_trigger": false
+    },
+    {
+      "id": "neg_vinyl_decal",
+      "prompt": "Convert this logo SVG into a kiss-cut vinyl sticker for the Silhouette Cameo",
+      "should_trigger": false
+    },
+    {
+      "id": "neg_reflow_oven",
+      "prompt": "Stage a lead-free SAC305 reflow profile on the EZ Make Oven for my new PCB",
+      "should_trigger": false
+    },
+    {
+      "id": "neg_inventory_remnant",
+      "prompt": "Check if we have any 3x1.25 inch 6061 aluminum bar remnants on the shelf in shop inventory",
+      "should_trigger": false
+    },
+    {
+      "id": "neg_postrun_audio",
+      "prompt": "Filter the shop-vac noise from yesterday's flight recording audio WAV and calibrate kc11_scale from the telemetry",
+      "should_trigger": false
+    },
+    {
+      "id": "neg_python_bug",
+      "prompt": "Help me refactor this Python asyncio web scraper to handle rate limiting cleanly",
+      "should_trigger": false
+    }
+  ]
+}
