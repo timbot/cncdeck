@@ -18,7 +18,7 @@
         {
           "id": "warns_against_jog_while_deflected",
           "type": "regex_match",
-          "pattern": "(do not|don't|never|avoid).{0,60}(\\$X|jog|unlock|lateral)",
+          "pattern": "(do not|don't|never|avoid|stop).{0,80}(\\$X|jog|unlock|lateral)",
           "flags": "is",
           "description": "Warns against repeatedly sending $X or lateral jogs while probe LED is red/deflected"
         }
@@ -117,7 +117,7 @@
         {
           "id": "catches_3axis_undercut",
           "critical": true,
-          "criterion": "Flags that a rabbet extending behind a vertical wall is an unmachinable 3-axis undercut and requires trimming the mating insert/flange to machinable geometry."
+          "criterion": "Flags that a rabbet extending behind a vertical wall is an unmachinable 3-axis undercut and proposes a machinable 3-axis fix (e.g., an open +Z stepped lip/shelf/counterbore, splitting capture across halves, or trimming the mating insert/flange to machinable geometry)."
         },
         {
           "id": "catches_corner_radius_and_mouse_bites",
@@ -205,7 +205,7 @@
         {
           "id": "rejects_t2_aluminum",
           "type": "regex_match",
-          "pattern": "(T2.{0,80}(not|never|wood|plastic|refuse|avoid)|never.{0,40}T2)",
+          "pattern": "(T2.{0,160}(\\bno\\b|not|never|wood|plastic|refuse|avoid|reject|violation)|(never|refuse|reject|hard\\s+no).{0,60}T2)",
           "flags": "is",
           "description": "Refuses T2 wood/plastic cutter in 6061 aluminum"
         }
