@@ -175,6 +175,21 @@ func (c *Controller) GetProbeCalibration() (ProbeCalibration, error) {
 	return cal, nil
 }
 
+func (c *Controller) effectiveProbeBallDiameterLocked(fallback float64) float64 {
+	var cal ProbeCalibration
+	if err := c.store.setting(probeCalibrationSettingKey, &cal); err == nil && cal.CalibratedBallDiameterMM > 0 {
+		return cal.CalibratedBallDiameterMM
+	}
+	return fallback
+}
+
+func (c *Controller) effectiveProbeBallDiameter(fallback float64) float64 {
+	if cal, err := c.GetProbeCalibration(); err == nil && cal.CalibratedBallDiameterMM > 0 {
+		return cal.CalibratedBallDiameterMM
+	}
+	return fallback
+}
+
 // SaveProbeCalibration validates and persists a 3D probe calibration in SQLite
 // settings and publishes a "probe_calibration" event.
 func (c *Controller) SaveProbeCalibration(cal ProbeCalibration) error {

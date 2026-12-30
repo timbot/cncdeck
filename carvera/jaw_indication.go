@@ -161,7 +161,9 @@ func (c *Controller) inspectJawSweep(ctx context.Context, revision int, id, mode
 	if err != nil {
 		return JawSweep{}, err
 	}
-	p := JawSweep{Mode: mode, Revision: revision, Vise: id, Key: workspace.FixedKey(s, v), Span: v.Jaws.Reference.Span, Holes: v.Jaws.Fixed.Bolts, Probe: s.Probe, Epoch: c.haltEpoch.Load(), Source: "machine", Problems: []string{}}
+	probe := s.Probe
+	probe.TipDiameter = c.effectiveProbeBallDiameter(s.Probe.TipDiameter)
+	p := JawSweep{Mode: mode, Revision: revision, Vise: id, Key: workspace.FixedKey(s, v), Span: v.Jaws.Reference.Span, Holes: v.Jaws.Fixed.Bolts, Probe: probe, Epoch: c.haltEpoch.Load(), Source: "machine", Problems: []string{}}
 	if c.cfg.Capability == Simulation {
 		p.Source = "simulator"
 	}
@@ -682,6 +684,7 @@ func (c *Controller) LatestJawReading(id string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	wantTip := c.effectiveProbeBallDiameterLocked(s.Probe.TipDiameter)
 	var latest *Record
 	var current bool
 	for _, row := range rows {
@@ -697,7 +700,7 @@ func (c *Controller) LatestJawReading(id string) (map[string]any, error) {
 		current = row.State == "completed" &&
 			reading.Plan.Key == workspace.FixedKey(s, v) &&
 			reading.Plan.Probe.Kind == s.Probe.Kind &&
-			math.Abs(reading.Plan.Probe.TipDiameter-s.Probe.TipDiameter) <= 1e-6
+			math.Abs(reading.Plan.Probe.TipDiameter-wantTip) <= 1e-6
 	}
 	return map[string]any{"record": latest, "matches_fixed_setup": current}, nil
 }

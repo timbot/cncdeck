@@ -361,6 +361,11 @@ func (c *Controller) ReviewGeneralProbe(ctx context.Context, spec GeneralProbeSp
 	if err := c.authorize(generalProbe); err != nil {
 		return GeneralProbeReview{}, err
 	}
+	if spec.BallDiameterMM == 0 {
+		if calDia := c.effectiveProbeBallDiameter(0); calDia >= 0.5 && calDia <= 10 {
+			spec.BallDiameterMM = calDia
+		}
+	}
 	spec, err := normalizeGeneralProbeSpec(spec)
 	if err != nil {
 		return GeneralProbeReview{}, err

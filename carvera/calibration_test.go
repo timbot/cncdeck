@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"cncdeck/simulator"
+	"cncdeck/workspace"
 )
 
 func TestProbeCalibrationRingAndBlock(t *testing.T) {
@@ -319,6 +320,178 @@ func TestStockAngleSkewedAndAligned(t *testing.T) {
 		}
 		if _, err := c.ProbeStockAngle(ctx, StockAngleSpec{Edge: "front_y", SpanMM: 5}, true); err == nil {
 			t.Fatal("expected span < 10 mm to fail")
+		}
+	})
+}
+
+func TestProbeCalibrationPropagates(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("ReviewGeneralProbe defaults to calibrated ball diameter", func(t *testing.T) {
+		c := machine(t, simulator.Faults{ToolNumber: intPtr(999990)})
+		if err := c.SaveProbeCalibration(ProbeCalibration{
+			CalibratedBallDiameterMM: 1.88,
+			EffectiveBallXMM:         1.88,
+			EffectiveBallYMM:         1.88,
+			ReferenceKind:            "block",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		rev, err := c.ReviewGeneralProbe(ctx, GeneralProbeSpec{
+			Routine:            "bore_center",
+			ExpectedDiameterMM: 20,
+		})
+		if err != nil {
+			t.Fatalf("ReviewGeneralProbe(default ball): %v", err)
+		}
+		if math.Abs(rev.Spec.BallDiameterMM-1.88) > 1e-6 {
+			t.Fatalf("Spec.BallDiameterMM = %.4f, want 1.8800", rev.Spec.BallDiameterMM)
+		}
+		// Explicit BallDiameterMM must still override saved calibration.
+		revExplicit, err := c.ReviewGeneralProbe(ctx, GeneralProbeSpec{
+			Routine:            "bore_center",
+			ExpectedDiameterMM: 20,
+			BallDiameterMM:     2.5,
+		})
+		if err != nil {
+			t.Fatalf("ReviewGeneralProbe(explicit ball): %v", err)
+		}
+		if math.Abs(revExplicit.Spec.BallDiameterMM-2.5) > 1e-6 {
+			t.Fatalf("explicit Spec.BallDiameterMM = %.4f, want 2.5000", revExplicit.Spec.BallDiameterMM)
+		}
+	})
+
+	t.Run("JawSweep and LatestJawReading use calibrated ball diameter", func(t *testing.T) {
+		c, s, _ := stagedJaw(t, "")
+		// Run an uncalibrated jaw sweep first (nominal 2.0 mm).
+		p1, err := c.PreviewJawSweep(ctx, s.Revision, "vise-1")
+		if err != nil || len(p1.Problems) > 0 {
+			t.Fatalf("PreviewJawSweep(uncalibrated): %v problems=%v", err, p1.Problems)
+		}
+		if math.Abs(p1.Probe.TipDiameter-2.0) > 1e-6 {
+			t.Fatalf("uncalibrated Probe.TipDiameter = %.4f, want 2.0", p1.Probe.TipDiameter)
+		}
+		if _, err := c.RunJawSweep(ctx, p1.ID, true); err != nil {
+			t.Fatalf("RunJawSweep(uncalibrated): %v", err)
+		}
+		latest, err := c.LatestJawReading("vise-1")
+		if err != nil || latest["matches_fixed_setup"] != true {
+			t.Fatalf("LatestJawReading before calibration: %+v err=%v", latest, err)
+		}
+
+		// Save calibrated 1.88 mm ball diameter: previous uncalibrated jaw reading must no longer match.
+		if err := c.SaveProbeCalibration(ProbeCalibration{
+			CalibratedBallDiameterMM: 1.88,
+			EffectiveBallXMM:         1.88,
+			EffectiveBallYMM:         1.88,
+			ReferenceKind:            "block",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		latest, err = c.LatestJawReading("vise-1")
+		if err != nil || latest["matches_fixed_setup"] != false {
+			t.Fatalf("expected calibration change to invalidate uncalibrated LatestJawReading: %+v err=%v", latest, err)
+		}
+
+		// New jaw sweep picks up calibrated 1.88 mm and matches after completion.
+		p2, err := c.PreviewJawSweep(ctx, s.Revision, "vise-1")
+		if err != nil || len(p2.Problems) > 0 {
+			t.Fatalf("PreviewJawSweep(calibrated): %v problems=%v", err, p2.Problems)
+		}
+		if math.Abs(p2.Probe.TipDiameter-1.88) > 1e-6 {
+			t.Fatalf("calibrated Probe.TipDiameter = %.4f, want 1.88", p2.Probe.TipDiameter)
+		}
+		if _, err := c.RunJawSweep(ctx, p2.ID, true); err != nil {
+			t.Fatalf("RunJawSweep(calibrated): %v", err)
+		}
+		latest, err = c.LatestJawReading("vise-1")
+		if err != nil || latest["matches_fixed_setup"] != true {
+			t.Fatalf("LatestJawReading after calibrated sweep: %+v err=%v", latest, err)
+		}
+	})
+
+	t.Run("ReviewStock uses calibrated ball radius without failing stem check", func(t *testing.T) {
+		tool, target, tlo := 999990, -1, 15.0
+		c, _ := openMachiningController(t, simulator.Faults{
+			Version:    "2.2.0c",
+			JawStart:   &[3]float64{-2, -2, -3},
+			ToolNumber: &tool,
+			TargetTool: &target,
+			ToolOffset: &tlo,
+			ConfigText: "coordinate.clearance_z -3\ncoordinate.anchor1_x -287.765\ncoordinate.anchor1_y -202.14\ncoordinate.anchor_width 15\nsoft_endstop.x_min -302\nsoft_endstop.y_min -212\nsoft_endstop.z_min -121\n",
+		})
+		setupProfile(t, c)
+		// Save calibrated ball diameter smaller than default nominal 2.0 mm stem.
+		if err := c.SaveProbeCalibration(ProbeCalibration{
+			CalibratedBallDiameterMM: 1.88,
+			EffectiveBallXMM:         1.88,
+			EffectiveBallYMM:         1.88,
+			ReferenceKind:            "block",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		s := workspace.Default()
+		s.Probe.Kind = "xyz"
+		yaw := 0.0
+		j, err := workspace.PreviewJaws(workspace.JawRequest{
+			Setup: s, ViseID: "vise-1", Action: "mount", Kind: "fixed", Anchor: "M6-X073-Y171", Rotation: &yaw,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		stockSize := workspace.Vec3{100, 60, 14}
+		j.Setup.Stock.Size = stockSize
+		j, err = workspace.PreviewJaws(workspace.JawRequest{
+			Setup: j.Setup, ViseID: "vise-1", Action: "place-stock",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		adj, err := workspace.SearchJaws(workspace.JawSearch{
+			Setup: j.Setup, ViseID: "vise-1", Mode: "adjustable", StockSize: stockSize,
+		})
+		if err != nil || len(adj.Candidates) == 0 {
+			t.Fatalf("SearchJaws failed: %v %v", err, adj.Problems)
+		}
+		j.Setup.Vises[0].Jaws.Adjustable = adj.Candidates[0].Adjustable
+		s, err = c.SaveWorkspace(j.Setup)
+		if err != nil {
+			t.Fatal(err)
+		}
+		prof, err := c.Profile()
+		if err != nil {
+			t.Fatal(err)
+		}
+		plate := workspace.Pose{Position: workspace.Vec3{-302.765, -217.14, -70.0}}
+		v := s.Vises[0]
+		fixedFaceMach := plate.Apply(v.Jaws.Fixed.Pose.Apply(workspace.Vec3{0, workspace.SmoothInsert().Inset, 0}))
+		jawTopMach := workspace.Vec3{fixedFaceMach[0], fixedFaceMach[1], plate.Position[2] + v.Jaws.Fixed.Pose.Position[2] + workspace.SmoothInsert().TopHeight}
+		calProbe := s.Probe
+		calProbe.TipDiameter = 1.88
+		jawRes := JawReading{
+			TopContact: &jawTopMach,
+			Plan: JawSweep{
+				Revision: s.Revision, Vise: "vise-1", Key: workspace.FixedKey(s, v),
+				Profile: prof.Fingerprint, Probe: calProbe, TLO: tlo, Span: 60,
+				SearchAxis: 1, SearchSign: 1, TraverseSign: 1,
+			},
+			Fit: &JawLine{FaceMidXY: [2]float64{fixedFaceMach[0], fixedFaceMach[1]}},
+		}
+		raw, _ := json.Marshal(jawRes)
+		rec := Record{ID: newID(), Kind: "jaw-indication", State: "completed", RequestedAction: "indicate fixed jaw", Result: raw}
+		c.mu.Lock()
+		if err := c.persist(&rec); err != nil {
+			c.mu.Unlock()
+			t.Fatal(err)
+		}
+		c.mu.Unlock()
+
+		sr, err := c.ReviewStock(ctx, s.Revision)
+		if err != nil {
+			t.Fatalf("ReviewStock(calibrated): %v", err)
+		}
+		if math.Abs(sr.Radius-0.94) > 1e-6 {
+			t.Fatalf("StockReview.Radius = %.4f, want 0.9400", sr.Radius)
 		}
 	})
 }

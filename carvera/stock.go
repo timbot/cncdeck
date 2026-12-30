@@ -222,7 +222,7 @@ func (c *Controller) inspectStock(ctx context.Context, revision int, yBuffer flo
 	p.Session = c.machiningSession
 	p.Start = workspace.Vec3(r.Machine[:3])
 	p.ProbeTLO = *t.CoordinateTLO
-	p.Radius = s.Probe.TipDiameter / 2
+	p.Radius = c.effectiveProbeBallDiameter(s.Probe.TipDiameter) / 2
 	p.Uncertainty = math.Max(1, s.Stock.Uncertainty)
 	if p.Uncertainty > 4 || p.Radius > 2 || s.Probe.StemDiameter > s.Probe.TipDiameter {
 		return p, errors.New("stock XY uncertainty must be at most 4 mm and the probe stem must fit behind the ball")
